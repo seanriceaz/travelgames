@@ -135,3 +135,10 @@ button.mini { padding: 4px 10px; font-size: 0.8rem; background: var(--panel-2); 
 .sus li.doctor { border-left-color: var(--good); }
 .sus li.doctor .susTag { color: var(--good); }
 .chip.doctor { background: #134231; }
+
+.curtain.out { border-color: var(--danger); }
+.recap { border-color: var(--warn); }
+.curtain.role-killer { border-color: var(--danger); }
+.curtain.role-doctor { border-color: var(--good); }
+.curtain.role-worker { border-color: var(--accent, #7c9cff); }
+.curtain h2.role { font-size: 2rem; padding: 4px 18px; margin: 0 auto; }

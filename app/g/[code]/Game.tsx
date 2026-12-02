@@ -342,6 +342,20 @@ function SeatScreen({ view, seat, send, busy }: { view: View; seat: SeatView; se
     try { localStorage.setItem(ackKey, String(resultIndex)); } catch { /* private mode */ }
   };
 
+  // Each new turn opens on a full-screen recap of what you saw, before you pick your move.
+  // Getting taken out gets its own screen instead. Anyone who is out just watches, with no recaps.
+  const recapKey = `tg-recap-${view.code}-${color}`;
+  const [recapped, setRecapped] = useState(() => {
+    try { return Number(localStorage.getItem(recapKey) ?? -1); } catch { return -1; }
+  });
+  const latestIndex = history.length - 1;
+  const died = latest?.kind === 'turn' && latest.events.some((e) => e.k === 'died');
+  const showRecap = (latest?.kind === 'turn' || latest?.kind === 'start') && recapped < latestIndex && (seat.alive || died);
+  const finishRecap = () => {
+    setRecapped(latestIndex);
+    try { localStorage.setItem(recapKey, String(latestIndex)); } catch { /* private mode */ }
+  };
+
   // Play the newest turn when it arrives (or when this screen opens on a shared phone).
   const seen = useRef(0);
   useEffect(() => {
@@ -368,6 +382,58 @@ function SeatScreen({ view, seat, send, busy }: { view: View; seat: SeatView; se
       <div className="stack">
         {head}
         <MeetingResult entry={latest} sus={sus} me={color} onDone={acknowledge} />
+      </div>
+    );
+  }
+
+  if (showRecap && died) {
+    return (
+      <div className="stack curtain out">
+        <Dot color={color} size={64} dead />
+        <h2>You&apos;ve been taken out</h2>
+        <p>Someone got you in {seat.roomName}. You didn&apos;t see who.</p>
+        <p className="muted">
+          From here you just watch. The game won&apos;t wait on you, and you can&apos;t vote.
+          If the doctor finds your body, you&apos;ll be back, but too foggy to vote for the rest of the game.
+        </p>
+        <button className="big" onClick={finishRecap}>Watch the ship</button>
+      </div>
+    );
+  }
+
+  // The very first screen of the game: your secret role.
+  if (showRecap && latest.kind === 'start') {
+    return (
+      <div className={`stack curtain role-${seat.role}`}>
+        <Dot color={color} size={64} />
+        <p className="muted">{seat.name}, your secret role is</p>
+        <h2 className={`role ${seat.role}`}>{role.name}</h2>
+        <p>{role.blurb}</p>
+        {seat.partners.length > 0 && <p>Your fellow killer is <Who colors={seat.partners as Color[]} empty="" />. Keep it quiet.</p>}
+        <p className="muted small">Everyone starts in the Cafeteria.</p>
+        <button className="big" onClick={finishRecap}>Pick my first move</button>
+      </div>
+    );
+  }
+
+  if (showRecap) {
+    return (
+      <div className="stack">
+        {head}
+        <div className="card stack recap">
+          <div className="row spread">
+            <h3>What happened · {entryTitle(latest)}</h3>
+            <button className="mini" onClick={() => play(latestIndex)}>Replay</button>
+          </div>
+          <Events events={latest.events} />
+        </div>
+        <div className="card">
+          <ShipMap me={color} scene={seat.scene} replay={replay} here={seat.room as RoomId}
+            canMove={false} onMove={move} taskRooms={taskRooms as RoomId[]} />
+        </div>
+        <button className="big" onClick={() => { setReplay(null); finishRecap(); }}>
+          {view.phase === 'meeting' ? 'On to the meeting' : 'Pick my move'}
+        </button>
       </div>
     );
   }
