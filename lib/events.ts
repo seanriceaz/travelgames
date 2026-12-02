@@ -14,7 +14,8 @@ export type GameEvent =
   | { k: 'heal'; who: Color; target: Color; room: RoomId; me?: boolean; cam?: boolean }
   | { k: 'healMissed'; target: Color }
   | { k: 'revived'; room: RoomId }
-  | { k: 'task'; name: string; room: RoomId }
+  | { k: 'task'; name: string; room: RoomId; fake?: boolean }
+  | { k: 'taskSeen'; who: Color; name: string; room: RoomId; cam?: boolean }
   | { k: 'taskBlocked'; name: string; room: RoomId }
   | { k: 'sabotage'; who: Color; room: RoomId; me?: boolean; cam?: boolean }
   | { k: 'repair'; who: Color; room: RoomId; me?: boolean; cam?: boolean }
@@ -26,7 +27,7 @@ export type GameEvent =
   | { k: 'unhideSeen'; who: Color; room: RoomId; cam?: boolean }
   | { k: 'stay'; room: RoomId }
   | { k: 'out' }
-  | { k: 'meeting'; who: Color }
+  | { k: 'meeting'; who: Color; body?: Color }
   | { k: 'votes'; tally: [string, number][] }
   | { k: 'ballots'; ballots: [Color, Color | 'skip'][] }
   | { k: 'eject'; who: Color; killer: boolean }
@@ -80,7 +81,8 @@ function describeBase(e: GameEvent): Part[] {
       : ['You saw ', c(e.who), ' revive ', c(e.target), '.'];
     case 'healMissed': return ["You couldn't reach ", c(e.target, true), ' in time.'];
     case 'revived': return [`The doctor brought you back! You woke up in ${r(e.room)}.`];
-    case 'task': return [`You finished: ${e.name}.`];
+    case 'task': return [e.fake ? `You pretended to work on: ${e.name}.` : `You finished: ${e.name}.`];
+    case 'taskSeen': return [c(e.who), ` worked on ${e.name}.`];
     case 'taskBlocked': return [`${r(e.room)} was broken, so you couldn't finish: ${e.name}.`];
     case 'sabotage': return e.me
       ? [`You sabotaged ${r(e.room)}.`]
@@ -96,7 +98,9 @@ function describeBase(e: GameEvent): Part[] {
     case 'unhideSeen': return ['You saw ', c(e.who), ` climb out of a hiding spot in ${r(e.room)}!`];
     case 'stay': return [`You stayed in ${r(e.room)}.`];
     case 'out': return ['You are out. Keep your eyes on the ship and your lips sealed.'];
-    case 'meeting': return [c(e.who), ' called an emergency meeting! Everyone rushed to the Cafeteria.'];
+    case 'meeting': return e.body
+      ? [c(e.who), ' reported ', c(e.body, true), "'s body! Everyone rushed to the Cafeteria."]
+      : [c(e.who), ' called an emergency meeting! Everyone rushed to the Cafeteria.'];
     case 'votes': return [`Votes: ${e.tally.map(([v, n]) => `${v === 'skip' ? 'Skip' : v} ${n}`).join(', ')}.`];
     case 'ballots': return ['Who voted for whom. ', ...ballotParts(e.ballots)];
     case 'eject': return [c(e.who, true), ` was sent out the airlock. ${e.who} ${e.killer ? 'WAS a killer!' : 'was not a killer.'}`];

@@ -23,10 +23,10 @@ export interface Player {
   alive: boolean;
   ejected: boolean;
   hidden: boolean;
-  tasks: Task[];
   meetingsLeft: number;
   lastKillTurn: number;
   diedTurn?: number;
+  reported?: boolean; // a body can only be reported once
   suspect: Suspicion | null;
 }
 
@@ -39,7 +39,8 @@ export type Action =
   | { type: 'repair' }
   | { type: 'hide' }
   | { type: 'wait' }
-  | { type: 'meeting' };
+  | { type: 'meeting' }
+  | { type: 'report'; body: Color };
 
 export type Vote = Color | 'skip';
 
@@ -57,6 +58,7 @@ export interface Game {
   players: Player[];
   pending: Partial<Record<Color, Action>>;
   history: Partial<Record<Color, HistoryEntry[]>>;
+  tasks: Task[]; // the crew's shared task list
   broken: RoomId[];
   brokenAt: Partial<Record<RoomId, number>>; // turn each broken room was sabotaged
   news: GameEvent[];
@@ -65,7 +67,8 @@ export interface Game {
   winReason: string;
 }
 
-export const TASKS_PER_PLAYER = 3;
+// The crew shares one task list. 18 is every task on the ship.
+export const SHARED_TASKS = 18;
 export const MEETINGS_PER_PLAYER = 1;
 // A sabotaged room left broken for this many turns hands the killers the win.
 export const SABOTAGE_TURNS = 10;
@@ -106,13 +109,13 @@ export function newGame(code: string, hostDevice: string): Game {
       alive: true,
       ejected: false,
       hidden: false,
-      tasks: [],
       meetingsLeft: MEETINGS_PER_PLAYER,
       lastKillTurn: -10,
       suspect: null,
     })),
     pending: {},
     history: {},
+    tasks: [],
     broken: [],
     brokenAt: {},
     news: [],
@@ -150,15 +153,8 @@ export function start(game: Game, device: string, rng: Rng = Math.random): void 
   game.players.forEach((p, i) => {
     p.role = shuffled[i];
     p.room = MEETING_ROOM;
-    // Tasks from different rooms so people have to roam the ship.
-    const picked: Task[] = [];
-    for (const t of shuffle(allTasks, rng)) {
-      if (picked.length >= TASKS_PER_PLAYER) break;
-      if (picked.some((x) => x.room === t.room)) continue;
-      picked.push({ ...t, done: false });
-    }
-    p.tasks = picked;
   });
+  game.tasks = shuffle(allTasks, rng).slice(0, SHARED_TASKS).map((t) => ({ ...t, done: false }));
 
   game.phase = 'play';
   game.turn = 1;
@@ -231,9 +227,11 @@ export function optionsFor(game: Game, color: Color): Option[] {
   if (broken) {
     opts.push({ label: `Repair ${roomName(p.room)}`, action: { type: 'repair' }, kind: 'repair' });
   } else {
-    p.tasks.forEach((t, index) => {
-      if (t.room === p.room && !t.done) {
-        opts.push({ label: `Do task: ${t.name}`, action: { type: 'task', index }, kind: 'task' });
+    // Crew work on what's left. Killers can fake any task in the room, done or not.
+    game.tasks.forEach((t, index) => {
+      if (t.room === p.room && (!t.done || p.role === 'killer')) {
+        const label = p.role === 'killer' ? `Fake a task: ${t.name}${t.done ? ' (already done)' : ''}` : `Do task: ${t.name}`;
+        opts.push({ label, action: { type: 'task', index }, kind: 'task' });
       }
     });
     if (p.role === 'killer' && game.broken.length === 0) {
@@ -254,7 +252,10 @@ export function optionsFor(game: Game, color: Color): Option[] {
     label: cameraRooms(game, p.room).length ? 'Stay and watch the cameras' : 'Stay put and look around',
     action: { type: 'wait' }, kind: 'wait',
   });
-  if (p.meetingsLeft > 0) {
+  for (const b of here.bodies.filter((c) => !player(game, c).reported)) {
+    opts.push({ label: `Report ${b}'s body`, action: { type: 'report', body: b }, kind: 'meeting' });
+  }
+  if (p.meetingsLeft > 0 && p.room === MEETING_ROOM) {
     opts.push({ label: 'Call an emergency meeting', action: { type: 'meeting' }, kind: 'meeting' });
   }
   return opts;
@@ -275,6 +276,7 @@ export function describeAction(a: Action): string {
     case 'hide': return 'Hide';
     case 'wait': return 'Stay put';
     case 'meeting': return 'Call a meeting';
+    case 'report': return `Report ${a.body}'s body`;
   }
 }
 
@@ -306,6 +308,10 @@ export function act(game: Game, device: string, color: Color, action: Action, rn
   if (action.type === 'meeting') {
     p.meetingsLeft -= 1;
     startMeeting(game, color);
+    return;
+  }
+  if (action.type === 'report') {
+    startMeeting(game, color, action.body);
     return;
   }
   game.pending[color] = action;
@@ -353,7 +359,9 @@ function botAction(game: Game, p: Player, rng: Rng): Action {
       const sus = new Set(findSus(history, p.color).filter((m) => m.kind === 'sus').map((m) => m.who));
       if (!here.players.some((c) => sus.has(c))) return pick(heals, rng).action;
     }
-    if (here.bodies.length && of('meeting').length && rng() < 0.4) return { type: 'meeting' };
+    // Found a body? Usually report it.
+    const fresh = of('meeting').filter((o) => o.action.type === 'report');
+    if (fresh.length && rng() < 0.6) return fresh[0].action;
     // Half the time, deal with a broken room: fix it, or head there.
     if (game.broken.length && rng() < 0.5) {
       if (of('repair').length) return { type: 'repair' };
@@ -365,7 +373,7 @@ function botAction(game: Game, p: Player, rng: Rng): Action {
   if (rng() < 0.5) {
     const tasks = of('task');
     if (tasks.length) return pick(tasks, rng).action;
-    const go = goTo(p.tasks.filter((t) => !t.done && !game.broken.includes(t.room)).map((t) => t.room));
+    const go = goTo(game.tasks.filter((t) => !t.done && !game.broken.includes(t.room)).map((t) => t.room));
     if (go) return go;
   }
   const moves = of('move');
@@ -442,6 +450,7 @@ export function resolveTurn(game: Game, rng: Rng = Math.random): void {
     }
     v.alive = false;
     v.diedTurn = turn;
+    v.reported = false;
     killed.add(v.color);
     k.lastKillTurn = turn;
     see(k.color, { k: 'kill', who: k.color, victim: v.color, room: k.room, me: true });
@@ -499,19 +508,26 @@ export function resolveTurn(game: Game, rng: Rng = Math.random): void {
     for (const { w, cam } of observers(p.room, p.color)) see(w.color, { k: 'repair', who: p.color, room: p.room, cam });
   }
 
-  // 5. Tasks. A room broken this turn spoils the task.
+  // 5. Tasks on the shared list. A room broken this turn spoils the work. Killers only pretend.
   for (const p of game.players) {
     const a = actions[p.color];
     if (a?.type !== 'task' || !p.alive) continue;
-    const t = p.tasks[a.index];
-    if (!t || t.room !== p.room || t.done) continue;
+    const t = game.tasks[a.index];
+    if (!t || t.room !== p.room) continue;
     if (game.broken.includes(p.room)) {
       see(p.color, { k: 'taskBlocked', name: t.name, room: p.room });
       continue;
     }
-    t.done = true;
-    see(p.color, { k: 'task', name: t.name, room: p.room });
+    // Onlookers just see someone working. A sharp person might check the list; computer players don't.
+    for (const { w, cam } of observers(p.room, p.color)) see(w.color, { k: 'taskSeen', who: p.color, name: t.name, room: p.room, cam });
+    if (p.role === 'killer') {
+      see(p.color, { k: 'task', name: t.name, room: p.room, fake: true });
+    } else if (!t.done) {
+      t.done = true;
+      see(p.color, { k: 'task', name: t.name, room: p.room });
+    }
   }
+
 
   // 6. Moves. Only the living walk.
   const movers = game.players.filter((p) => p.alive && actions[p.color]?.type === 'move');
@@ -578,17 +594,15 @@ export function resolveTurn(game: Game, rng: Rng = Math.random): void {
 
   if (checkWin(game)) return;
 
-  // A bot that called a meeting this turn.
-  const caller = game.players.find((p) => p.alive && !p.human && actions[p.color]?.type === 'meeting');
-  if (caller) {
-    caller.meetingsLeft -= 1;
-    startMeeting(game, caller.color);
-  }
+  // A bot that reported a body this turn.
+  const caller = game.players.find((p) => p.alive && !p.human && actions[p.color]?.type === 'report');
+  if (caller) startMeeting(game, caller.color, (actions[caller.color] as { body: Color }).body);
 }
 
 // ---------- Meetings ----------
 
-function startMeeting(game: Game, calledBy: Color): void {
+function startMeeting(game: Game, calledBy: Color, body?: Color): void {
+  if (body) player(game, body).reported = true;
   game.phase = 'meeting';
   game.pending = {};
   game.meeting = { calledBy, votes: {} };
@@ -596,7 +610,7 @@ function startMeeting(game: Game, calledBy: Color): void {
     p.hidden = false;
     if (p.alive) p.room = MEETING_ROOM;
   }
-  game.news = [{ k: 'meeting', who: calledBy }];
+  game.news = [{ k: 'meeting', who: calledBy, body }];
 }
 
 export function voteOptions(game: Game): Vote[] {
@@ -679,10 +693,7 @@ export function resolveMeeting(game: Game, rng: Rng = Math.random): void {
 // ---------- Winning ----------
 
 export function taskProgress(game: Game) {
-  const workers = game.players.filter((p) => p.role !== 'killer' && p.alive);
-  const total = workers.reduce((n, p) => n + p.tasks.length, 0);
-  const done = workers.reduce((n, p) => n + p.tasks.filter((t) => t.done).length, 0);
-  return { done, total };
+  return { done: game.tasks.filter((t) => t.done).length, total: game.tasks.length };
 }
 
 // Turns left before each broken room costs the crew the game.
@@ -773,7 +784,7 @@ export function viewFor(game: Game, device: string) {
           .filter(([r]) => r !== p.room)
           .map(([r, s]) => ({ room: r as RoomId, roomName: roomName(r as RoomId), ...s! })),
         history: game.history[p.color] ?? [],
-        tasks: p.tasks,
+        tasks: game.tasks,
         options: optionsFor(game, p.color),
         submitted: game.pending[p.color] ? describeAction(game.pending[p.color]!) : null,
         vote: game.meeting?.votes[p.color] ?? null,

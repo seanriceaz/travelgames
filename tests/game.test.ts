@@ -116,11 +116,11 @@ test('sabotage blocks tasks, is witnessed, and can be repaired', () => {
   for (const p of g.players) { p.role = 'worker'; if (!p.human) p.room = 'reactor'; }
   player(g, 'Red').role = 'killer'; player(g, 'Teal').role = 'killer';
   player(g, 'Red').room = 'medbay'; player(g, 'Blue').room = 'medbay';
-  player(g, 'Blue').tasks = [{ room: 'medbay', name: 'Run a body scan', done: false }];
+  g.tasks = [{ room: 'medbay', name: 'Run a body scan', done: false }];
   act(g, 'h', 'Red', { type: 'sabotage' });
   act(g, 'h', 'Blue', { type: 'task', index: 0 });
   assert.ok(g.broken.includes('medbay'));
-  assert.equal(player(g, 'Blue').tasks[0].done, false);
+  assert.equal(g.tasks[0].done, false);
   assert.ok(last(g, 'Blue').some((l) => l.includes('Red sabotage Medbay')));
   assert.ok(!optionsFor(g, 'Blue').some((o) => o.kind === 'task'));
   act(g, 'h', 'Red', { type: 'wait' });
@@ -295,4 +295,40 @@ test('meeting results show every ballot', () => {
   const ev = g.history.Red!.at(-1)!.events.find((e) => e.k === 'ballots') as any;
   assert.equal(ev.ballots.length, 10);
   assert.ok(ev.ballots.some(([v, t]: [string, string]) => v === 'Red' && t === 'Blue'));
+});
+
+test('shared task list: crew check off tasks, killers only pretend', () => {
+  const g = newGame('ABCD', 'h');
+  claim(g, 'h', 'Red', ''); claim(g, 'h', 'Blue', '');
+  start(g, 'h', seeded(71));
+  assert.equal(g.tasks.length, 18);
+  for (const p of g.players) { p.role = 'worker'; if (!p.human) p.room = 'reactor'; }
+  player(g, 'Red').role = 'killer'; player(g, 'Teal').role = 'killer';
+  player(g, 'Red').room = 'storage'; player(g, 'Blue').room = 'storage';
+  const idx = g.tasks.findIndex((t) => t.room === 'storage');
+  const other = g.tasks.findIndex((t, i) => t.room === 'storage' && i !== idx);
+  act(g, 'h', 'Red', { type: 'task', index: idx });
+  act(g, 'h', 'Blue', { type: 'task', index: other });
+  assert.equal(g.tasks[idx].done, false);
+  assert.equal(g.tasks[other].done, true);
+  assert.ok(last(g, 'Blue').some((l) => l.includes('Red worked on')));
+  // Killers can still fake a finished task; crew can't redo it.
+  assert.ok(optionsFor(g, 'Red').some((o) => o.label.includes('already done')));
+  assert.ok(!optionsFor(g, 'Blue').some((o) => o.kind === 'task' && (o.action as any).index === other));
+});
+
+test('meetings: only from the Cafeteria, but a body can be reported anywhere', () => {
+  const g = newGame('ABCD', 'h');
+  claim(g, 'h', 'Red', '');
+  start(g, 'h', seeded(81));
+  for (const p of g.players) { p.role = 'worker'; p.room = 'reactor'; }
+  player(g, 'Teal').role = 'killer'; player(g, 'Brown').role = 'killer';
+  player(g, 'Red').room = 'cafeteria';
+  assert.ok(optionsFor(g, 'Red').some((o) => o.label === 'Call an emergency meeting'));
+  player(g, 'Red').room = 'medbay';
+  assert.ok(!optionsFor(g, 'Red').some((o) => o.label === 'Call an emergency meeting'));
+  player(g, 'Blue').room = 'medbay'; player(g, 'Blue').alive = false;
+  act(g, 'h', 'Red', { type: 'report', body: 'Blue' });
+  assert.equal(g.phase, 'meeting');
+  assert.equal(player(g, 'Red').meetingsLeft, 1);
 });

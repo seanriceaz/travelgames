@@ -45,8 +45,8 @@ function Who({ colors, empty, dead = false }: { colors: Color[]; empty: string; 
 
 const ROLE_TEXT = {
   killer: { name: 'Killer', blurb: 'Take out the crew without getting caught. Sabotage rooms, hide in rooms marked HIDE, and fake your tasks. Hunt down the doctor.' },
-  doctor: { name: 'Doctor', blurb: 'Find bodies and bring them back to life. Finish your tasks too.' },
-  worker: { name: 'Worker', blurb: 'Finish your tasks and figure out who the killers are.' },
+  doctor: { name: 'Doctor', blurb: 'Find bodies and bring them back to life. Help the crew with the task list too.' },
+  worker: { name: 'Worker', blurb: 'Work through the crew task list together and figure out who the killers are.' },
 } as const;
 
 export default function Game({ code }: { code: string }) {
@@ -394,7 +394,7 @@ function SeatScreen({ view, seat, send, busy }: { view: View; seat: SeatView; se
           canMove={canAct && !busy} onMove={move} taskRooms={taskRooms as RoomId[]} />
         <p className="muted small">
           You see your own room{seat.cameras.length ? ' and the camera feeds' : ''}. A dot with an X is a body.
-          {canAct ? ' Tap a glowing room to walk there.' : ''} Yellow dots mark rooms with your tasks.
+          {canAct ? ' Tap a glowing room to walk there.' : ''} Yellow dots mark rooms with tasks left to do.
         </p>
       </div>
 
@@ -450,9 +450,9 @@ function SeatScreen({ view, seat, send, busy }: { view: View; seat: SeatView; se
 
 
       <div className="card">
-        <h4>Your tasks{seat.role === 'killer' ? ' (fake ones, for show)' : ''}</h4>
+        <h4>Crew task list · {seat.tasks.filter((t) => t.done).length} of {seat.tasks.length} done{seat.role === 'killer' ? ' (you can only fake these)' : ''}</h4>
         <ul className="tasks">
-          {seat.tasks.map((t, i) => (
+          {[...seat.tasks].sort((x, y) => Number(x.done) - Number(y.done) || x.room.localeCompare(y.room)).map((t, i) => (
             <li key={i} className={t.done ? 'done' : ''}>{t.name} <span className="muted">· {roomLabel(t.room)}</span></li>
           ))}
         </ul>
