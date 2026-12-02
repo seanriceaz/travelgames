@@ -3,7 +3,7 @@ import {
   ROOMS, ROOM_BY_ID, COLORS, MEETING_ROOM, adjacent, roomName, stepToward,
   type Color, type RoomId,
 } from './map.ts';
-import { findSus, doctorGuess } from './sus.ts';
+import { findSus, doctorGuess, susTally } from './sus.ts';
 import type { GameEvent, HistoryEntry, Scene } from './events.ts';
 
 export type Role = 'killer' | 'doctor' | 'worker';
@@ -612,31 +612,53 @@ export function vote(game: Game, device: string, color: Color, choice: Vote, rng
   if (humansWaiting(game).length === 0) resolveMeeting(game, rng);
 }
 
-function botVote(game: Game, b: Player, rng: Rng): Vote {
+// Computer players vote the way people tend to: on what they saw themselves,
+// nudged by the votes already on the table.
+function botVote(game: Game, b: Player, rng: Rng, cast: Partial<Record<Color, Vote>>): Vote {
   const living = game.players.filter((p) => p.alive && p.color !== b.color);
+  const votesFor = (c: Color) => Object.values(cast).filter((v) => v === c).length;
+
   if (b.role === 'killer') {
     // Go after whoever looks like the doctor.
     const doctor = doctorGuess(game.history[b.color] ?? [], b.color, game);
     if (doctor) return doctor;
+    // Otherwise blend in: join the crowd on a crewmate if there is one.
     const crew = living.filter((p) => p.role !== 'killer').map((p) => p.color);
-    return rng() < 0.2 ? 'skip' : pick(crew, rng);
+    const leader = [...crew].sort((x, y) => votesFor(y) - votesFor(x))[0];
+    if (leader && votesFor(leader) > 0 && rng() < 0.7) return leader;
+    return rng() < 0.4 ? 'skip' : pick(crew, rng);
   }
-  if (b.suspect && player(game, b.suspect.color).alive) return b.suspect.color;
-  const choices: Vote[] = [...living.map((p) => p.color), 'skip'];
-  return pick(choices, rng);
+
+  const tally = new Map(susTally(findSus(game.history[b.color] ?? [], b.color)).map(([c, t]) => [c, t.score]));
+  const weights: [Vote, number][] = living.map((p) => {
+    let own = tally.get(p.color) ?? 0;
+    if (b.suspect?.color === p.color) own += 2; // the most recent thing it saw counts extra
+    // Votes already cast pull harder on someone this player already finds sus.
+    const crowd = votesFor(p.color) * (own > 0 ? 1.5 : 0.75);
+    return [p.color, own + crowd];
+  });
+  const best = Math.max(0, ...weights.map(([, w]) => w));
+  if (best < 1) return rng() < 0.5 ? 'skip' : pick(living, rng).color;
+  // Pick in proportion to how strongly it feels, with a little room to skip.
+  const options: [Vote, number][] = [...weights.filter(([, w]) => w > 0).map(([c, w]): [Vote, number] => [c, w * w]), ['skip', 1]];
+  let r = rng() * options.reduce((n, [, w]) => n + w, 0);
+  for (const [c, w] of options) if ((r -= w) <= 0) return c;
+  return 'skip';
 }
 
 export function resolveMeeting(game: Game, rng: Rng = Math.random): void {
   const m = game.meeting!;
-  for (const b of game.players) {
-    if (b.alive && !b.human) m.votes[b.color] = botVote(game, b, rng);
+  // Computer players vote one at a time, each seeing the ballots already cast.
+  for (const b of shuffle(game.players.filter((p) => p.alive && !p.human), rng)) {
+    m.votes[b.color] = botVote(game, b, rng, m.votes);
   }
+  const ballots = Object.entries(m.votes) as [Color, Vote][];
   const tally = new Map<Vote, number>();
   for (const v of Object.values(m.votes)) tally.set(v!, (tally.get(v!) ?? 0) + 1);
   const sorted = [...tally.entries()].sort((a, b) => b[1] - a[1]);
   const [top, second] = sorted;
 
-  const news: GameEvent[] = [{ k: 'meeting', who: m.calledBy }, { k: 'votes', tally: sorted }];
+  const news: GameEvent[] = [{ k: 'meeting', who: m.calledBy }, { k: 'votes', tally: sorted }, { k: 'ballots', ballots }];
   if (!top || top[0] === 'skip' || (second && second[1] === top[1])) {
     news.push({ k: 'noEject' });
   } else {
@@ -726,6 +748,7 @@ export function viewFor(game: Game, device: string) {
     meeting: game.meeting && {
       calledBy: game.meeting.calledBy,
       voted: Object.keys(game.meeting.votes),
+      ballots: Object.entries(game.meeting.votes) as [Color, Vote][],
       options: voteOptions(game),
     },
     seats: mine.map((p) => {

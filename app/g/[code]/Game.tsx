@@ -4,7 +4,7 @@ import Link from 'next/link';
 import type { Action, GameView, SeatView, Vote } from '@/lib/game';
 import { COLORS, COLOR_HEX, type Color, type RoomId } from '@/lib/map';
 import ShipMap, { framesFor } from './ShipMap';
-import { describe, type GameEvent, type HistoryEntry, type Part } from '@/lib/events';
+import { ballotParts, describe, type GameEvent, type HistoryEntry, type Part } from '@/lib/events';
 import { findSus, sinceLastMeeting, susTally, type SusMoment } from '@/lib/sus';
 
 type View = GameView & { version: number };
@@ -482,14 +482,27 @@ function roomLabel(id: string) {
 
 function VotePanel({ view, seat, send, busy }: { view: View; seat: SeatView; send: Send; busy: boolean }) {
   const color = seat.color as Color;
+  const ballots = (view.meeting?.ballots ?? []) as [Color, Vote][];
+  const soFar = ballots.length > 0 && (
+    <div className="small">
+      <strong>Votes so far.</strong> <Line parts={ballotParts(ballots as [Color, Color | 'skip'][])} />
+      <div className="muted">The computer players vote last, and they notice where the votes are going.</div>
+    </div>
+  );
   if (seat.vote) {
-    return <div className="card">You voted: <strong>{seat.vote === 'skip' ? 'Skip' : seat.vote}</strong>. Waiting for the others.</div>;
+    return (
+      <div className="card stack">
+        <div>You voted: <strong>{seat.vote === 'skip' ? 'Skip' : seat.vote}</strong>. Waiting for the others.</div>
+        {soFar}
+      </div>
+    );
   }
   const options = (view.meeting?.options ?? []) as Vote[];
   return (
     <div className="card stack">
       <h4>Emergency meeting</h4>
       <p className="small">Talk it over in the car, then vote. The most votes goes out the airlock. A tie means nobody does.</p>
+      {soFar}
       <div className="actions">
         {options.filter((o) => o !== color).map((o) => (
           <button key={o} className="act vote" disabled={busy} onClick={() => send({ op: 'vote', color, vote: o })}>

@@ -285,3 +285,14 @@ test('screams next door, kills on camera, and warm bodies', () => {
   assert.ok(last(g, 'Orange').some((l) => l.includes("Blue's body in Storage. It's still warm")));
   assert.deepEqual(g.history.Orange!.at(-1)!.end.rooms.storage!.fresh, ['Blue']);
 });
+
+test('meeting results show every ballot', () => {
+  const g = newGame('ABCD', 'h');
+  claim(g, 'h', 'Red', '');
+  start(g, 'h', seeded(61));
+  act(g, 'h', 'Red', { type: 'meeting' });
+  vote(g, 'h', 'Red', 'Blue');
+  const ev = g.history.Red!.at(-1)!.events.find((e) => e.k === 'ballots') as any;
+  assert.equal(ev.ballots.length, 10);
+  assert.ok(ev.ballots.some(([v, t]: [string, string]) => v === 'Red' && t === 'Blue'));
+});

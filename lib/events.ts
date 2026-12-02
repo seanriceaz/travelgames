@@ -28,6 +28,7 @@ export type GameEvent =
   | { k: 'out' }
   | { k: 'meeting'; who: Color }
   | { k: 'votes'; tally: [string, number][] }
+  | { k: 'ballots'; ballots: [Color, Color | 'skip'][] }
   | { k: 'eject'; who: Color; killer: boolean }
   | { k: 'noEject' };
 
@@ -97,9 +98,24 @@ function describeBase(e: GameEvent): Part[] {
     case 'out': return ['You are out. Keep your eyes on the ship and your lips sealed.'];
     case 'meeting': return [c(e.who), ' called an emergency meeting! Everyone rushed to the Cafeteria.'];
     case 'votes': return [`Votes: ${e.tally.map(([v, n]) => `${v === 'skip' ? 'Skip' : v} ${n}`).join(', ')}.`];
+    case 'ballots': return ['Who voted for whom. ', ...ballotParts(e.ballots)];
     case 'eject': return [c(e.who, true), ` was sent out the airlock. ${e.who} ${e.killer ? 'WAS a killer!' : 'was not a killer.'}`];
     case 'noEject': return ['No one was sent out the airlock.'];
   }
+}
+
+// "Teal: Blue, Red. Skip: Green." Grouped by who got the votes, most votes first.
+export function ballotParts(ballots: [Color, Color | 'skip'][]): Part[] {
+  const groups = new Map<Color | 'skip', Color[]>();
+  for (const [voter, target] of ballots) groups.set(target, [...(groups.get(target) ?? []), voter]);
+  const sorted = [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
+  return sorted.flatMap(([target, voters], i): Part[] => [
+    ...(i ? [' '] : []),
+    target === 'skip' ? 'Skip' : { color: target },
+    ': ',
+    ...voters.flatMap((v, j): Part[] => [...(j ? [', '] : []), { color: v }]),
+    '.',
+  ]);
 }
 
 export function plainText(e: GameEvent): string {
