@@ -328,11 +328,7 @@ function SeatScreen({ view, seat, send, busy }: { view: View; seat: SeatView; se
 
   // Before a vote: a briefing of sus moments. Reset for each new meeting.
   const [readyFor, setReadyFor] = useState(-1);
-<<<<<<< HEAD
   const briefing = view.phase === 'meeting' && seat.canVote && !seat.vote && readyFor !== history.length;
-=======
-  const briefing = view.phase === 'meeting' && seat.alive && !seat.vote && readyFor !== history.length;
->>>>>>> c80ba05baf2cb64e9e825f1742e1e714b2861c73
 
   // After a vote: a results screen until this person taps Continue.
   const ackKey = `tg-ack-${view.code}-${color}`;
@@ -494,7 +490,6 @@ function VotePanel({ view, seat, send, busy }: { view: View; seat: SeatView; sen
       <div className="muted">The computer players vote last, and they notice where the votes are going.</div>
     </div>
   );
-<<<<<<< HEAD
   if (!seat.canVote) {
     return (
       <div className="card stack">
@@ -503,8 +498,6 @@ function VotePanel({ view, seat, send, busy }: { view: View; seat: SeatView; sen
       </div>
     );
   }
-=======
->>>>>>> c80ba05baf2cb64e9e825f1742e1e714b2861c73
   if (seat.vote) {
     return (
       <div className="card stack">

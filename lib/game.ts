@@ -26,10 +26,7 @@ export interface Player {
   meetingsLeft: number;
   lastKillTurn: number;
   diedTurn?: number;
-<<<<<<< HEAD
   foggy?: boolean; // revived: back to work, but too foggy to vote for the rest of the game
-=======
->>>>>>> c80ba05baf2cb64e9e825f1742e1e714b2861c73
   reported?: boolean; // a body can only be reported once
   suspect: Suspicion | null;
 }
@@ -486,10 +483,7 @@ export function resolveTurn(game: Game, rng: Rng = Math.random): void {
       continue;
     }
     v.alive = true;
-<<<<<<< HEAD
     v.foggy = true;
-=======
->>>>>>> c80ba05baf2cb64e9e825f1742e1e714b2861c73
     see(d.color, { k: 'heal', who: d.color, target: v.color, room: d.room, me: true });
     see(v.color, { k: 'revived', room: v.room });
     for (const { w, cam } of observers(d.room, d.color, v.color)) {
@@ -674,11 +668,7 @@ function botVote(game: Game, b: Player, rng: Rng, cast: Partial<Record<Color, Vo
 export function resolveMeeting(game: Game, rng: Rng = Math.random): void {
   const m = game.meeting!;
   // Computer players vote one at a time, each seeing the ballots already cast.
-<<<<<<< HEAD
   for (const b of shuffle(game.players.filter((p) => canVote(p) && !p.human), rng)) {
-=======
-  for (const b of shuffle(game.players.filter((p) => p.alive && !p.human), rng)) {
->>>>>>> c80ba05baf2cb64e9e825f1742e1e714b2861c73
     m.votes[b.color] = botVote(game, b, rng, m.votes);
   }
   const ballots = Object.entries(m.votes) as [Color, Vote][];
