@@ -95,7 +95,7 @@ test('random full games always finish', () => {
         }
       } else if (g.phase === 'meeting') {
         const seats = [...v1.seats.map((s) => ['h', s] as const), ...v2.seats.map((s) => ['p2', s] as const)];
-        const live = seats.filter(([, s]) => s.alive);
+        const live = seats.filter(([, s]) => s.canVote);
         if (!live.length) { force(g, 'h', rng); continue; }
         for (const [dev, s] of live) {
           if (g.phase !== 'meeting') break;
@@ -331,4 +331,38 @@ test('meetings: only from the Cafeteria, but a body can be reported anywhere', (
   act(g, 'h', 'Red', { type: 'report', body: 'Blue' });
   assert.equal(g.phase, 'meeting');
   assert.equal(player(g, 'Red').meetingsLeft, 1);
+});
+
+test('a revived player keeps working but sits out every vote', () => {
+  const g = newGame('ABCD', 'h');
+  claim(g, 'h', 'Red', ''); claim(g, 'h', 'Blue', '');
+  start(g, 'h', seeded(71));
+  for (const p of g.players) { p.role = 'worker'; p.room = 'reactor'; }
+  player(g, 'Teal').role = 'killer'; player(g, 'Brown').role = 'killer'; player(g, 'Green').role = 'doctor';
+  // Blue and Pink were taken out and brought back by the doctor.
+  for (const c of ['Blue', 'Pink'] as const) { player(g, c).foggy = true; }
+  assert.ok(optionsFor(g, 'Blue').some((o) => o.kind === 'move'));
+  player(g, 'Red').room = 'cafeteria';
+  act(g, 'h', 'Red', { type: 'meeting' });
+  assert.equal(g.phase, 'meeting');
+  assert.equal(viewFor(g, 'h').seats.find((s) => s.color === 'Blue')!.canVote, false);
+  assert.throws(() => vote(g, 'h', 'Blue', 'skip'), /foggy/);
+  vote(g, 'h', 'Red', 'skip'); // Red is the last voter the meeting waits on
+  const ev = g.history.Red!.at(-1)!.events.find((e) => e.k === 'ballots') as any;
+  assert.equal(ev.ballots.length, 8);
+  assert.ok(!ev.ballots.some(([v]: [string]) => v === 'Blue' || v === 'Pink'));
+});
+
+test('the doctor reviving someone leaves them foggy', () => {
+  const g = newGame('ABCD', 'h');
+  claim(g, 'h', 'Green', '');
+  start(g, 'h', seeded(73));
+  for (const p of g.players) { p.role = 'worker'; p.room = 'reactor'; }
+  player(g, 'Teal').role = 'killer'; player(g, 'Brown').role = 'killer'; player(g, 'Green').role = 'doctor';
+  player(g, 'Green').room = 'medbay';
+  const blue = player(g, 'Blue');
+  blue.room = 'medbay'; blue.alive = false; blue.diedTurn = 0;
+  act(g, 'h', 'Green', { type: 'heal', target: 'Blue' });
+  assert.equal(blue.alive, true);
+  assert.equal(blue.foggy, true);
 });

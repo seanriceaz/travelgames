@@ -43,7 +43,7 @@ export default function Home() {
           <li>Everyone picks a color. Colors nobody picks are played by the computer.</li>
           <li>Share one phone? Just pick more than one color on it, and pass it around.</li>
           <li>Two players are secretly killers. One is the doctor, who can revive bodies. Everyone else is a worker, and the crew shares one task list.</li>
-          <li>Each turn you can walk to a next-door room, do a task, repair a broken room, or stay put. The doctor can revive bodies.</li>
+          <li>Each turn you can walk to a next-door room, do a task, repair a broken room, or stay put. The doctor can revive bodies, but a revived player is too foggy to vote for the rest of the game.</li>
           <li>Killers can take someone out, sabotage the room they&apos;re in, or hide in rooms marked HIDE. Get caught ducking in or out of a hiding spot and people will notice.</li>
           <li>A sabotaged room blocks tasks. Leave it broken for 10 turns and the killers win.</li>
           <li>Security and the Bridge have cameras that show other rooms.</li>
