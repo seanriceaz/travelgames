@@ -408,7 +408,8 @@ function SeatScreen({ view, seat, send, busy }: { view: View; seat: SeatView; se
             <h4>You are in {seat.roomName}{seat.hidden ? ' (hiding)' : ''}</h4>
             <div>Here with you: <Who colors={seat.here.players as Color[]} empty="nobody" /></div>
             {seat.here.bodies.length > 0 && (
-              <div className="alert">Bodies here: <Who colors={seat.here.bodies as Color[]} empty="" dead /></div>
+              <div className="alert">Bodies here: <Who colors={seat.here.bodies as Color[]} empty="" dead />
+                {(seat.here as { fresh?: string[] }).fresh?.length ? ' Still warm!' : ''}</div>
             )}
             {seat.camerasDark && <div className="alert">The cameras are dark until someone repairs this room.</div>}
             {seat.cameras.length > 0 && (

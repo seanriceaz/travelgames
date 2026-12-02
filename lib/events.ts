@@ -8,20 +8,22 @@ export type GameEvent =
   | { k: 'arrive'; who: Color; from: RoomId; to: RoomId }
   | { k: 'pass'; who: Color; from: RoomId; to: RoomId }
   | { k: 'with'; who: Color; from: RoomId; to: RoomId }
-  | { k: 'kill'; who: Color; victim: Color; room: RoomId; me?: boolean }
+  | { k: 'kill'; who: Color; victim: Color; room: RoomId; me?: boolean; cam?: boolean }
   | { k: 'killMissed'; victim: Color }
   | { k: 'died'; room: RoomId }
-  | { k: 'heal'; who: Color; target: Color; room: RoomId; me?: boolean }
+  | { k: 'heal'; who: Color; target: Color; room: RoomId; me?: boolean; cam?: boolean }
   | { k: 'healMissed'; target: Color }
   | { k: 'revived'; room: RoomId }
   | { k: 'task'; name: string; room: RoomId }
   | { k: 'taskBlocked'; name: string; room: RoomId }
-  | { k: 'sabotage'; who: Color; room: RoomId; me?: boolean }
-  | { k: 'repair'; who: Color; room: RoomId; me?: boolean }
+  | { k: 'sabotage'; who: Color; room: RoomId; me?: boolean; cam?: boolean }
+  | { k: 'repair'; who: Color; room: RoomId; me?: boolean; cam?: boolean }
+  | { k: 'scream'; room: RoomId }
+  | { k: 'warmBody'; victim: Color; room: RoomId }
   | { k: 'hide'; room: RoomId; again?: boolean }
   | { k: 'unhide'; room: RoomId }
-  | { k: 'hideSeen'; who: Color; room: RoomId }
-  | { k: 'unhideSeen'; who: Color; room: RoomId }
+  | { k: 'hideSeen'; who: Color; room: RoomId; cam?: boolean }
+  | { k: 'unhideSeen'; who: Color; room: RoomId; cam?: boolean }
   | { k: 'stay'; room: RoomId }
   | { k: 'out' }
   | { k: 'meeting'; who: Color }
@@ -29,7 +31,7 @@ export type GameEvent =
   | { k: 'eject'; who: Color; killer: boolean }
   | { k: 'noEject' };
 
-export interface RoomSight { players: Color[]; bodies: Color[] }
+export interface RoomSight { players: Color[]; bodies: Color[]; fresh?: Color[] } // fresh = still-warm bodies
 
 // Everything a player could see at one moment.
 export interface Scene {
@@ -50,6 +52,12 @@ export type Part = string | { color: Color; dead?: boolean };
 
 // Turn an event into text with colored dots. `dead` puts an X over a dot.
 export function describe(e: GameEvent): Part[] {
+  const parts = describeBase(e);
+  if ('cam' in e && e.cam && 'room' in e) return [`On the ${roomName(e.room)} camera: `, ...parts];
+  return parts;
+}
+
+function describeBase(e: GameEvent): Part[] {
   const c = (color: Color, dead = false): Part => ({ color, dead });
   const r = roomName;
   switch (e.k) {
@@ -79,6 +87,8 @@ export function describe(e: GameEvent): Part[] {
     case 'repair': return e.me
       ? [`You repaired ${r(e.room)}.`]
       : [c(e.who), ` repaired ${r(e.room)}.`];
+    case 'scream': return [`You heard a scream from ${r(e.room)}!`];
+    case 'warmBody': return ['You found ', c(e.victim, true), `'s body in ${r(e.room)}. It's still warm!`];
     case 'hide': return [e.again ? `You stayed hidden in ${r(e.room)}.` : `You slipped into a hiding spot in ${r(e.room)}.`];
     case 'unhide': return [`You came out of hiding in ${r(e.room)}.`];
     case 'hideSeen': return ['You saw ', c(e.who), ` duck into a hiding spot in ${r(e.room)}!`];

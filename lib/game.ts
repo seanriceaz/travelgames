@@ -26,6 +26,7 @@ export interface Player {
   tasks: Task[];
   meetingsLeft: number;
   lastKillTurn: number;
+  diedTurn?: number;
   suspect: Suspicion | null;
 }
 
@@ -185,12 +186,18 @@ export function cameraRooms(game: Game, room: RoomId): RoomId[] {
   return cams;
 }
 
-export function sceneFor(game: Game, color: Color): Scene {
+// `freshTurn`: bodies that fell on this turn are still warm.
+export function sceneFor(game: Game, color: Color, freshTurn = game.turn): Scene {
   const p = player(game, color);
   const rooms: Scene['rooms'] = {};
+  const sight = (r: RoomId, except?: Color) => {
+    const s = visibleIn(game, r, except);
+    const fresh = s.bodies.filter((b) => player(game, b).diedTurn === freshTurn);
+    return fresh.length ? { ...s, fresh } : s;
+  };
   if (!p.ejected) {
-    rooms[p.room] = visibleIn(game, p.room, p.color);
-    if (p.alive) for (const r of cameraRooms(game, p.room)) rooms[r] = visibleIn(game, r);
+    rooms[p.room] = sight(p.room, p.color);
+    if (p.alive) for (const r of cameraRooms(game, p.room)) rooms[r] = sight(r);
   }
   return { me: p.room, alive: p.alive, rooms, broken: [...game.broken] };
 }
@@ -391,6 +398,14 @@ export function resolveTurn(game: Game, rng: Rng = Math.random): void {
   // People who stay in a room for the turn see what happens in it.
   const watchers = (room: RoomId, ...not: Color[]) =>
     alive.filter((w) => w.alive && w.room === room && actions[w.color]?.type !== 'move' && !not.includes(w.color));
+  // ...and so does anyone who stays at a camera station that covers it.
+  const camWatchers = (room: RoomId, ...not: Color[]) =>
+    alive.filter((w) => w.alive && w.room !== room && actions[w.color]?.type !== 'move' &&
+      !not.includes(w.color) && cameraRooms(game, w.room).includes(room));
+  const observers = (room: RoomId, ...not: Color[]) => [
+    ...watchers(room, ...not).map((w) => ({ w, cam: false })),
+    ...camWatchers(room, ...not).map((w) => ({ w, cam: true })),
+  ];
 
   // 1. Hiding. It lasts until you do anything else, and anyone in the room can catch you at it.
   for (const p of alive) {
@@ -400,16 +415,16 @@ export function resolveTurn(game: Game, rng: Rng = Math.random): void {
     } else if (hiding) {
       p.hidden = true;
       see(p.color, { k: 'hide', room: p.room });
-      for (const w of watchers(p.room, p.color)) {
-        see(w.color, { k: 'hideSeen', who: p.color, room: p.room });
+      for (const { w, cam } of observers(p.room, p.color)) {
+        see(w.color, { k: 'hideSeen', who: p.color, room: p.room, cam });
         rememberSuspect(w, p.color, turn, `saw ${p.color} sneak into a hiding spot`);
       }
     } else if (p.hidden) {
       p.hidden = false;
       see(p.color, { k: 'unhide', room: p.room });
-      for (const w of alive) {
-        if (w === p || w.room !== p.room) continue;
-        see(w.color, { k: 'unhideSeen', who: p.color, room: p.room });
+      const inRoom = alive.filter((w) => w !== p && w.room === p.room).map((w) => ({ w, cam: false }));
+      for (const { w, cam } of [...inRoom, ...camWatchers(p.room, p.color).map((w) => ({ w, cam: true }))]) {
+        see(w.color, { k: 'unhideSeen', who: p.color, room: p.room, cam });
         rememberSuspect(w, p.color, turn, `saw ${p.color} come out of hiding`);
       }
     }
@@ -426,13 +441,25 @@ export function resolveTurn(game: Game, rng: Rng = Math.random): void {
       continue;
     }
     v.alive = false;
+    v.diedTurn = turn;
     killed.add(v.color);
     k.lastKillTurn = turn;
     see(k.color, { k: 'kill', who: k.color, victim: v.color, room: k.room, me: true });
     see(v.color, { k: 'died', room: v.room });
-    for (const w of watchers(k.room, k.color, v.color)) {
-      see(w.color, { k: 'kill', who: k.color, victim: v.color, room: k.room });
+    for (const { w, cam } of observers(k.room, k.color, v.color)) {
+      see(w.color, { k: 'kill', who: k.color, victim: v.color, room: k.room, cam });
       rememberSuspect(w, k.color, turn, `saw ${k.color} take out ${v.color}`);
+    }
+  }
+
+  // Screams carry to the rooms next door.
+  const screamRooms = new Set(game.players.filter((p) => killed.has(p.color)).map((p) => p.room));
+  const heard = new Map<Color, RoomId[]>();
+  for (const r of screamRooms) {
+    for (const w of alive) {
+      if (!w.alive || w.room === r || !adjacent(r).includes(w.room)) continue;
+      see(w.color, { k: 'scream', room: r });
+      heard.set(w.color, [...(heard.get(w.color) ?? []), r]);
     }
   }
 
@@ -448,8 +475,8 @@ export function resolveTurn(game: Game, rng: Rng = Math.random): void {
     v.alive = true;
     see(d.color, { k: 'heal', who: d.color, target: v.color, room: d.room, me: true });
     see(v.color, { k: 'revived', room: v.room });
-    for (const w of watchers(d.room, d.color, v.color)) {
-      see(w.color, { k: 'heal', who: d.color, target: v.color, room: d.room });
+    for (const { w, cam } of observers(d.room, d.color, v.color)) {
+      see(w.color, { k: 'heal', who: d.color, target: v.color, room: d.room, cam });
     }
   }
 
@@ -459,8 +486,8 @@ export function resolveTurn(game: Game, rng: Rng = Math.random): void {
     game.broken.push(k.room);
     game.brokenAt[k.room] = turn;
     see(k.color, { k: 'sabotage', who: k.color, room: k.room, me: true });
-    for (const w of watchers(k.room, k.color)) {
-      see(w.color, { k: 'sabotage', who: k.color, room: k.room });
+    for (const { w, cam } of observers(k.room, k.color)) {
+      see(w.color, { k: 'sabotage', who: k.color, room: k.room, cam });
       rememberSuspect(w, k.color, turn, `saw ${k.color} sabotage ${roomName(k.room)}`);
     }
   }
@@ -469,7 +496,7 @@ export function resolveTurn(game: Game, rng: Rng = Math.random): void {
     game.broken = game.broken.filter((r) => r !== p.room);
     delete game.brokenAt[p.room];
     see(p.color, { k: 'repair', who: p.color, room: p.room, me: true });
-    for (const w of watchers(p.room, p.color)) see(w.color, { k: 'repair', who: p.color, room: p.room });
+    for (const { w, cam } of observers(p.room, p.color)) see(w.color, { k: 'repair', who: p.color, room: p.room, cam });
   }
 
   // 5. Tasks. A room broken this turn spoils the task.
@@ -507,6 +534,12 @@ export function resolveTurn(game: Game, rng: Rng = Math.random): void {
   // 7. Bots notice things for voting later.
   for (const b of game.players) {
     if (b.human || !b.alive || b.role === 'killer') continue;
+    // Someone walking out of the room the scream came from.
+    for (const r of heard.get(b.color) ?? []) {
+      const fled = movers.find((q) => startRoom[q.color] === r && q !== b &&
+        ((actions[q.color] as Move).to === b.room || (actions[q.color] as Move).to === startRoom[b.color]));
+      if (fled) rememberSuspect(b, fled.color, turn, `saw ${fled.color} coming from ${roomName(r)} after a scream`);
+    }
     if (!visibleIn(game, b.room).bodies.length) continue;
     // Someone leaving the room with a body as the bot walked in.
     if (actions[b.color]?.type === 'move') {
@@ -521,6 +554,15 @@ export function resolveTurn(game: Game, rng: Rng = Math.random): void {
     if (loiterers.length && b.suspect?.turn !== turn) {
       const c = pick(loiterers, rng);
       rememberSuspect(b, c, turn, `saw ${c} next to a body`);
+    }
+  }
+
+  // Anyone who comes across a still-warm body they didn't see fall is told so.
+  for (const p of game.players) {
+    if (!p.alive) continue;
+    const witnessed = new Set((events[p.color] ?? []).flatMap((e) => (e.k === 'kill' ? [e.victim] : [])));
+    for (const [room, s] of Object.entries(sceneFor(game, p.color, turn).rooms)) {
+      for (const v of s!.fresh ?? []) if (!witnessed.has(v)) see(p.color, { k: 'warmBody', victim: v, room: room as RoomId });
     }
   }
 
@@ -687,7 +729,7 @@ export function viewFor(game: Game, device: string) {
       options: voteOptions(game),
     },
     seats: mine.map((p) => {
-      const scene = sceneFor(game, p.color);
+      const scene = sceneFor(game, p.color, game.phase === 'play' ? game.turn - 1 : -1);
       const cams = ROOM_BY_ID[p.room].cameras;
       return {
         color: p.color,

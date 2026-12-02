@@ -37,28 +37,35 @@ export function findSus(history: HistoryEntry[], me: Color): SusMoment[] {
     const freshlyBroken = (r: RoomId) => brokenSince.has(r) && index - brokenSince.get(r)! <= 1;
 
     if (h.kind !== 'turn') return;
+    const screams = new Set(h.events.flatMap((e) => (e.k === 'scream' ? [e.room] : [])));
+    const onCam = (e: { cam?: boolean }) => (e.cam ? ' (on camera)' : '');
 
     for (const e of h.events) {
       switch (e.k) {
         case 'kill':
-          if (!e.me) add(e.who, 3, ['You saw ', c(e.who), ' take out ', c(e.victim, true), ` in ${roomName(e.room)}.`]);
+          if (!e.me) add(e.who, 3, ['You saw ', c(e.who), ' take out ', c(e.victim, true), ` in ${roomName(e.room)}${onCam(e)}.`]);
           break;
         case 'sabotage':
-          if (!e.me) add(e.who, 3, ['You saw ', c(e.who), ` sabotage ${roomName(e.room)}.`]);
+          if (!e.me) add(e.who, 3, ['You saw ', c(e.who), ` sabotage ${roomName(e.room)}${onCam(e)}.`]);
           break;
         case 'hideSeen':
-          add(e.who, 2, ['You caught ', c(e.who), ` sneaking into a hiding spot in ${roomName(e.room)}.`]);
+          add(e.who, 2, ['You caught ', c(e.who), ` sneaking into a hiding spot in ${roomName(e.room)}${onCam(e)}.`]);
           break;
         case 'unhideSeen':
-          add(e.who, 2, ['You caught ', c(e.who), ` climbing out of a hiding spot in ${roomName(e.room)}.`]);
+          add(e.who, 2, ['You caught ', c(e.who), ` climbing out of a hiding spot in ${roomName(e.room)}${onCam(e)}.`]);
           break;
         case 'heal':
           if (!e.me) add(e.who, 3, ['You saw ', c(e.who), ' revive ', c(e.target), '. That has to be the doctor.'], 'doctor');
           break;
+        case 'arrive':
+          if (screams.has(e.from)) add(e.who, 2, [c(e.who), ` came in from ${roomName(e.from)} right after you heard a scream there.`]);
+          break;
         case 'leave':
         case 'pass': {
           const from = e.from;
-          if (bodyRoom(from)) {
+          if (screams.has(from)) {
+            add(e.who, 2, [c(e.who), ` came out of ${roomName(from)} right after you heard a scream there.`]);
+          } else if (bodyRoom(from)) {
             add(e.who, 2, [c(e.who), ` was leaving ${roomName(from)}, where there was a body.`]);
           } else if (freshlyBroken(from)) {
             add(e.who, 1, [c(e.who), ` was leaving ${roomName(from)} right after it was sabotaged.`]);
@@ -73,8 +80,11 @@ export function findSus(history: HistoryEntry[], me: Color): SusMoment[] {
       const r = room as RoomId;
       const newBodies = sight!.bodies.filter((b) => !bodiesSeen.has(`${b}@${r}`));
       for (const b of sight!.bodies) bodiesSeen.add(`${b}@${r}`);
+      const warm = sight!.fresh ?? [];
       for (const p of sight!.players) {
-        if (newBodies.length) {
+        if (warm.length) {
+          add(p, 2, [c(p), ` was in ${roomName(r)} with `, c(warm[0], true), "'s still-warm body."]);
+        } else if (newBodies.length) {
           add(p, 1, [c(p), ` was in ${roomName(r)}, right next to the body of `, c(newBodies[0], true), '.']);
         } else if (freshlyBroken(r) && !h.events.some((e) => e.k === 'sabotage' && e.who === p)) {
           add(p, 1, [c(p), ` was hanging around ${roomName(r)} after it was sabotaged.`]);

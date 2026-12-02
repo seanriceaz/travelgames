@@ -264,3 +264,24 @@ test('computer killers vote for the player they saw revive someone', () => {
   const tally = last.events.find((e) => e.k === 'votes') as any;
   assert.ok(tally.tally.some(([v]: [string]) => v === 'Purple'));
 });
+
+test('screams next door, kills on camera, and warm bodies', () => {
+  const g = newGame('ABCD', 'h');
+  for (const c of ['Red', 'Blue', 'Green', 'Yellow', 'Orange'] as const) claim(g, 'h', c, '');
+  start(g, 'h', seeded(51));
+  for (const p of g.players) { p.role = 'worker'; if (!p.human) p.room = 'navigation'; }
+  player(g, 'Red').role = 'killer'; player(g, 'Teal').role = 'killer';
+  player(g, 'Red').room = 'storage'; player(g, 'Blue').room = 'storage';
+  player(g, 'Green').room = 'engines';   // next door to Storage
+  player(g, 'Yellow').room = 'security'; // its cameras cover Storage
+  player(g, 'Orange').room = 'reactor';  // next door, and walks into Storage
+  act(g, 'h', 'Red', { type: 'kill', target: 'Blue' });
+  act(g, 'h', 'Blue', { type: 'wait' });
+  act(g, 'h', 'Green', { type: 'wait' });
+  act(g, 'h', 'Yellow', { type: 'wait' });
+  act(g, 'h', 'Orange', { type: 'move', to: 'storage' });
+  assert.ok(last(g, 'Green').some((l) => l.includes('scream from Storage')));
+  assert.ok(last(g, 'Yellow').some((l) => l.includes('Storage camera') && l.includes('Red take out Blue')));
+  assert.ok(last(g, 'Orange').some((l) => l.includes("Blue's body in Storage. It's still warm")));
+  assert.deepEqual(g.history.Orange!.at(-1)!.end.rooms.storage!.fresh, ['Blue']);
+});
