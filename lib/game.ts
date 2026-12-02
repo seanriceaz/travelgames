@@ -26,6 +26,7 @@ export interface Player {
   meetingsLeft: number;
   lastKillTurn: number;
   diedTurn?: number;
+  foggy?: boolean; // revived: back to work, but too foggy to vote for the rest of the game
   reported?: boolean; // a body can only be reported once
   suspect: Suspicion | null;
 }
@@ -287,7 +288,7 @@ export function humansWaiting(game: Game): Color[] {
     return game.players.filter((p) => p.human && p.alive && !game.pending[p.color]).map((p) => p.color);
   }
   if (game.phase === 'meeting' && game.meeting) {
-    return game.players.filter((p) => p.human && p.alive && !game.meeting!.votes[p.color]).map((p) => p.color);
+    return game.players.filter((p) => p.human && canVote(p) && !game.meeting!.votes[p.color]).map((p) => p.color);
   }
   return [];
 }
@@ -482,6 +483,7 @@ export function resolveTurn(game: Game, rng: Rng = Math.random): void {
       continue;
     }
     v.alive = true;
+    v.foggy = true;
     see(d.color, { k: 'heal', who: d.color, target: v.color, room: d.room, me: true });
     see(v.color, { k: 'revived', room: v.room });
     for (const { w, cam } of observers(d.room, d.color, v.color)) {
@@ -613,6 +615,9 @@ function startMeeting(game: Game, calledBy: Color, body?: Color): void {
   game.news = [{ k: 'meeting', who: calledBy, body }];
 }
 
+// Anyone who has been taken out, even if the doctor brought them back, sits out the votes.
+export const canVote = (p: Player) => p.alive && !p.foggy;
+
 export function voteOptions(game: Game): Vote[] {
   return [...game.players.filter((p) => p.alive).map((p) => p.color), 'skip'];
 }
@@ -620,7 +625,7 @@ export function voteOptions(game: Game): Vote[] {
 export function vote(game: Game, device: string, color: Color, choice: Vote, rng: Rng = Math.random): void {
   if (game.phase !== 'meeting' || !game.meeting) throw new GameError('There is no meeting right now.');
   const p = ownSeat(game, device, color);
-  if (!p.alive) throw new GameError(`${color} can't vote right now.`);
+  if (!canVote(p)) throw new GameError(p.alive ? `${color} is too foggy to vote.` : `${color} can't vote right now.`);
   if (!voteOptions(game).includes(choice)) throw new GameError("You can't vote for that.");
   game.meeting.votes[color] = choice;
   if (humansWaiting(game).length === 0) resolveMeeting(game, rng);
@@ -663,7 +668,7 @@ function botVote(game: Game, b: Player, rng: Rng, cast: Partial<Record<Color, Vo
 export function resolveMeeting(game: Game, rng: Rng = Math.random): void {
   const m = game.meeting!;
   // Computer players vote one at a time, each seeing the ballots already cast.
-  for (const b of shuffle(game.players.filter((p) => p.alive && !p.human), rng)) {
+  for (const b of shuffle(game.players.filter((p) => canVote(p) && !p.human), rng)) {
     m.votes[b.color] = botVote(game, b, rng, m.votes);
   }
   const ballots = Object.entries(m.votes) as [Color, Vote][];
@@ -788,6 +793,8 @@ export function viewFor(game: Game, device: string) {
         options: optionsFor(game, p.color),
         submitted: game.pending[p.color] ? describeAction(game.pending[p.color]!) : null,
         vote: game.meeting?.votes[p.color] ?? null,
+        canVote: canVote(p),
+        foggy: Boolean(p.foggy),
         meetingsLeft: p.meetingsLeft,
       };
     }),

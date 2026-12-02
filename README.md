@@ -5,7 +5,7 @@ A turn-based, hidden-killer game for a family road trip. Everyone plays on their
 ## How it plays
 
 - Up to 10 colors. Each person claims one (or more, on a shared phone). Unclaimed colors are computer players.
-- Secret roles: 2 killers, 1 doctor (revives bodies), and workers (finish tasks).
+- Secret roles: 2 killers, 1 doctor (revives bodies; revived players keep working but can't vote again), and workers (finish tasks).
 - Each turn: walk to a next-door room, do a task, hide, stay put, take someone out (killers), revive someone (doctor), or call an emergency meeting.
 - Security and the Bridge have camera feeds of three other rooms.
 - Meetings bring everyone to the Cafeteria to vote someone out the airlock. Computer players vote for whoever they last saw near a body, otherwise at random.

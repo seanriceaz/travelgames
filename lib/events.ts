@@ -80,7 +80,7 @@ function describeBase(e: GameEvent): Part[] {
       ? ['You revived ', c(e.target), '!']
       : ['You saw ', c(e.who), ' revive ', c(e.target), '.'];
     case 'healMissed': return ["You couldn't reach ", c(e.target, true), ' in time.'];
-    case 'revived': return [`The doctor brought you back! You woke up in ${r(e.room)}.`];
+    case 'revived': return [`The doctor brought you back! You woke up in ${r(e.room)}, but your memory is foggy. You can keep working, but you can't vote for the rest of the game.`];
     case 'task': return [e.fake ? `You pretended to work on: ${e.name}.` : `You finished: ${e.name}.`];
     case 'taskSeen': return [c(e.who), ` worked on ${e.name}.`];
     case 'taskBlocked': return [`${r(e.room)} was broken, so you couldn't finish: ${e.name}.`];

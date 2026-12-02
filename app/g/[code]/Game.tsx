@@ -179,7 +179,7 @@ function Lobby({ view, send, busy }: { view: View; send: Send; busy: boolean }) 
 function needsTurn(view: View, s: SeatView): boolean {
   if (!s.alive) return false;
   if (view.phase === 'play') return !s.submitted;
-  if (view.phase === 'meeting') return !s.vote;
+  if (view.phase === 'meeting') return s.canVote && !s.vote;
   return false;
 }
 
@@ -328,7 +328,7 @@ function SeatScreen({ view, seat, send, busy }: { view: View; seat: SeatView; se
 
   // Before a vote: a briefing of sus moments. Reset for each new meeting.
   const [readyFor, setReadyFor] = useState(-1);
-  const briefing = view.phase === 'meeting' && seat.alive && !seat.vote && readyFor !== history.length;
+  const briefing = view.phase === 'meeting' && seat.canVote && !seat.vote && readyFor !== history.length;
 
   // After a vote: a results screen until this person taps Continue.
   const ackKey = `tg-ack-${view.code}-${color}`;
@@ -406,6 +406,7 @@ function SeatScreen({ view, seat, send, busy }: { view: View; seat: SeatView; se
         <>
           <div className="card">
             <h4>You are in {seat.roomName}{seat.hidden ? ' (hiding)' : ''}</h4>
+            {seat.foggy && <div className="muted small">You&apos;re foggy since the doctor revived you. You can still work, but you can&apos;t vote.</div>}
             <div>Here with you: <Who colors={seat.here.players as Color[]} empty="nobody" /></div>
             {seat.here.bodies.length > 0 && (
               <div className="alert">Bodies here: <Who colors={seat.here.bodies as Color[]} empty="" dead />
@@ -489,6 +490,14 @@ function VotePanel({ view, seat, send, busy }: { view: View; seat: SeatView; sen
       <div className="muted">The computer players vote last, and they notice where the votes are going.</div>
     </div>
   );
+  if (!seat.canVote) {
+    return (
+      <div className="card stack">
+        <div>Your memory is too foggy to vote since the doctor brought you back. Listen in and see how it goes.</div>
+        {soFar}
+      </div>
+    );
+  }
   if (seat.vote) {
     return (
       <div className="card stack">
