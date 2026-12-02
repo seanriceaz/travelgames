@@ -1,8 +1,9 @@
 // Pure game engine. No I/O here, so it can be tested and run anywhere.
 import {
-  ROOMS, ROOM_BY_ID, COLORS, MEETING_ROOM, adjacent, roomName,
+  ROOMS, ROOM_BY_ID, COLORS, MEETING_ROOM, adjacent, roomName, stepToward,
   type Color, type RoomId,
 } from './map.ts';
+import { findSus, doctorGuess } from './sus.ts';
 import type { GameEvent, HistoryEntry, Scene } from './events.ts';
 
 export type Role = 'killer' | 'doctor' | 'worker';
@@ -236,7 +237,12 @@ export function optionsFor(game: Game, color: Color): Option[] {
   for (const to of adjacent(p.room)) {
     opts.push({ label: `Walk to ${roomName(to)}`, action: { type: 'move', to }, kind: 'move' });
   }
-  opts.push({ label: `Hide in ${roomName(p.room)}`, action: { type: 'hide' }, kind: 'hide' });
+  if (p.role === 'killer' && ROOM_BY_ID[p.room].hide) {
+    opts.push({
+      label: p.hidden ? 'Stay hidden' : `Hide in ${roomName(p.room)}`,
+      action: { type: 'hide' }, kind: 'hide',
+    });
+  }
   opts.push({
     label: cameraRooms(game, p.room).length ? 'Stay and watch the cameras' : 'Stay put and look around',
     action: { type: 'wait' }, kind: 'wait',
@@ -315,33 +321,49 @@ function botAction(game: Game, p: Player, rng: Rng): Action {
   const opts = optionsFor(game, p.color);
   const of = (kind: string) => opts.filter((o) => o.kind === kind);
   const here = visibleIn(game, p.room, p.color);
+  const history = game.history[p.color] ?? [];
+  const goTo = (targets: RoomId[]): Action | null => {
+    const next = stepToward(p.room, targets);
+    return next ? { type: 'move', to: next } : null;
+  };
 
   if (p.role === 'killer') {
-    // Computer killers only strike when nobody else (that they can see) is watching.
     const kills = of('kill');
-    if (kills.length && here.players.length === 1 && rng() < 0.7) return kills[0].action;
+    const doctor = doctorGuess(history, p.color, game);
+    // Computer killers only strike when nobody else (that they can see) is watching.
+    // The suspected doctor always gets taken out when caught alone.
+    if (kills.length && here.players.length === 1) {
+      if (here.players[0] === doctor || rng() < 0.7) return kills[0].action;
+    }
+    // A hidden killer stays put while anyone is around.
+    if (p.hidden && here.players.length > 0) return { type: 'hide' };
     if (of('sabotage').length && here.players.length === 0 && rng() < 0.15) return { type: 'sabotage' };
+    if (!p.hidden && of('hide').length && here.players.length === 0 && rng() < 0.25) return { type: 'hide' };
   } else {
+    // The doctor always revives, unless someone it finds sus is watching.
     const heals = of('heal');
-    if (heals.length && rng() < 0.85) return pick(heals, rng).action;
+    if (heals.length) {
+      const sus = new Set(findSus(history, p.color).filter((m) => m.kind === 'sus').map((m) => m.who));
+      if (!here.players.some((c) => sus.has(c))) return pick(heals, rng).action;
+    }
     if (here.bodies.length && of('meeting').length && rng() < 0.4) return { type: 'meeting' };
+    // Half the time, deal with a broken room: fix it, or head there.
+    if (game.broken.length && rng() < 0.5) {
+      if (of('repair').length) return { type: 'repair' };
+      const go = goTo(game.broken);
+      if (go) return go;
+    }
   }
-  const tasks = of('task');
-  if (tasks.length && rng() < 0.6) return pick(tasks, rng).action;
-  // Repairing is just one more thing a computer crewmate might do.
-  if (p.role !== 'killer' && of('repair').length && rng() < 0.3) return { type: 'repair' };
-
+  // Half the time, work on tasks: do one here, or head toward one. Killers fake it.
+  if (rng() < 0.5) {
+    const tasks = of('task');
+    if (tasks.length) return pick(tasks, rng).action;
+    const go = goTo(p.tasks.filter((t) => !t.done && !game.broken.includes(t.room)).map((t) => t.room));
+    if (go) return go;
+  }
   const moves = of('move');
-  const r = rng();
-  if (r < 0.7) {
-    // Half the time, head toward a room with an unfinished task.
-    const wanted = new Set(p.tasks.filter((t) => !t.done).map((t) => t.room));
-    const toward = moves.filter((m) => m.action.type === 'move' && wanted.has(m.action.to));
-    if (toward.length && rng() < 0.5) return pick(toward, rng).action;
-    return pick(moves, rng).action;
-  }
-  if (r < 0.8) return { type: 'hide' };
-  return { type: 'wait' };
+  if (rng() < 0.75) return pick(moves, rng).action;
+  return p.hidden ? { type: 'hide' } : { type: 'wait' };
 }
 
 function rememberSuspect(p: Player, color: Color, turn: number, why: string) {
@@ -366,18 +388,32 @@ export function resolveTurn(game: Game, rng: Rng = Math.random): void {
   const startRoom: Partial<Record<Color, RoomId>> = {};
   for (const p of game.players) startRoom[p.color] = p.room;
 
-  // 1. Hiding takes effect right away.
-  for (const p of game.players) p.hidden = false;
-  for (const p of alive) {
-    if (actions[p.color]?.type === 'hide') {
-      p.hidden = true;
-      see(p.color, { k: 'hide', room: p.room });
-    }
-  }
-
   // People who stay in a room for the turn see what happens in it.
   const watchers = (room: RoomId, ...not: Color[]) =>
     alive.filter((w) => w.alive && w.room === room && actions[w.color]?.type !== 'move' && !not.includes(w.color));
+
+  // 1. Hiding. It lasts until you do anything else, and anyone in the room can catch you at it.
+  for (const p of alive) {
+    const hiding = actions[p.color]?.type === 'hide';
+    if (hiding && p.hidden) {
+      see(p.color, { k: 'hide', room: p.room, again: true });
+    } else if (hiding) {
+      p.hidden = true;
+      see(p.color, { k: 'hide', room: p.room });
+      for (const w of watchers(p.room, p.color)) {
+        see(w.color, { k: 'hideSeen', who: p.color, room: p.room });
+        rememberSuspect(w, p.color, turn, `saw ${p.color} sneak into a hiding spot`);
+      }
+    } else if (p.hidden) {
+      p.hidden = false;
+      see(p.color, { k: 'unhide', room: p.room });
+      for (const w of alive) {
+        if (w === p || w.room !== p.room) continue;
+        see(w.color, { k: 'unhideSeen', who: p.color, room: p.room });
+        rememberSuspect(w, p.color, turn, `saw ${p.color} come out of hiding`);
+      }
+    }
+  }
 
   // 2. Kills.
   const killed = new Set<Color>();
@@ -537,6 +573,9 @@ export function vote(game: Game, device: string, color: Color, choice: Vote, rng
 function botVote(game: Game, b: Player, rng: Rng): Vote {
   const living = game.players.filter((p) => p.alive && p.color !== b.color);
   if (b.role === 'killer') {
+    // Go after whoever looks like the doctor.
+    const doctor = doctorGuess(game.history[b.color] ?? [], b.color, game);
+    if (doctor) return doctor;
     const crew = living.filter((p) => p.role !== 'killer').map((p) => p.color);
     return rng() < 0.2 ? 'skip' : pick(crew, rng);
   }

@@ -18,7 +18,10 @@ export type GameEvent =
   | { k: 'taskBlocked'; name: string; room: RoomId }
   | { k: 'sabotage'; who: Color; room: RoomId; me?: boolean }
   | { k: 'repair'; who: Color; room: RoomId; me?: boolean }
-  | { k: 'hide'; room: RoomId }
+  | { k: 'hide'; room: RoomId; again?: boolean }
+  | { k: 'unhide'; room: RoomId }
+  | { k: 'hideSeen'; who: Color; room: RoomId }
+  | { k: 'unhideSeen'; who: Color; room: RoomId }
   | { k: 'stay'; room: RoomId }
   | { k: 'out' }
   | { k: 'meeting'; who: Color }
@@ -76,7 +79,10 @@ export function describe(e: GameEvent): Part[] {
     case 'repair': return e.me
       ? [`You repaired ${r(e.room)}.`]
       : [c(e.who), ` repaired ${r(e.room)}.`];
-    case 'hide': return [`You hid in ${r(e.room)}.`];
+    case 'hide': return [e.again ? `You stayed hidden in ${r(e.room)}.` : `You slipped into a hiding spot in ${r(e.room)}.`];
+    case 'unhide': return [`You came out of hiding in ${r(e.room)}.`];
+    case 'hideSeen': return ['You saw ', c(e.who), ` duck into a hiding spot in ${r(e.room)}!`];
+    case 'unhideSeen': return ['You saw ', c(e.who), ` climb out of a hiding spot in ${r(e.room)}!`];
     case 'stay': return [`You stayed in ${r(e.room)}.`];
     case 'out': return ['You are out. Keep your eyes on the ship and your lips sealed.'];
     case 'meeting': return [c(e.who), ' called an emergency meeting! Everyone rushed to the Cafeteria.'];

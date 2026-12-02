@@ -44,7 +44,7 @@ function Who({ colors, empty, dead = false }: { colors: Color[]; empty: string; 
 }
 
 const ROLE_TEXT = {
-  killer: { name: 'Killer', blurb: 'Take out the crew without getting caught. You can fake tasks.' },
+  killer: { name: 'Killer', blurb: 'Take out the crew without getting caught. Sabotage rooms, hide in rooms marked HIDE, and fake your tasks. Hunt down the doctor.' },
   doctor: { name: 'Doctor', blurb: 'Find bodies and bring them back to life. Finish your tasks too.' },
   worker: { name: 'Worker', blurb: 'Finish your tasks and figure out who the killers are.' },
 } as const;
@@ -320,7 +320,11 @@ function SeatScreen({ view, seat, send, busy }: { view: View; seat: SeatView; se
     if (scroll) mapRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [history, color]);
 
-  const sus = useMemo(() => findSus(history, color), [history, color]);
+  // Killers also track who looks like the doctor (shown in green). Everyone else only sees sus moments.
+  const sus = useMemo(
+    () => findSus(history, color).filter((m) => m.kind === 'sus' || seat.role === 'killer'),
+    [history, color, seat.role],
+  );
 
   // Before a vote: a briefing of sus moments. Reset for each new meeting.
   const [readyFor, setReadyFor] = useState(-1);
@@ -531,9 +535,9 @@ function SusList({ items, onReplay }: { items: SusMoment[]; onReplay: (i: number
   return (
     <ul className="sus">
       {items.map((m, i) => (
-        <li key={i} className={`w${m.weight}`}>
+        <li key={i} className={m.kind === 'doctor' ? 'doctor' : `w${m.weight}`}>
           <div className="row spread">
-            <span className="susTag">{WEIGHT_LABEL[m.weight]} · Turn {m.turn}</span>
+            <span className="susTag">{m.kind === 'doctor' ? 'Possible doctor' : WEIGHT_LABEL[m.weight]} · Turn {m.turn}</span>
             <button className="mini" onClick={() => onReplay(m.index)}>Replay</button>
           </div>
           <Line parts={m.parts} />
@@ -550,6 +554,7 @@ function SusBriefing({ history, sus, onReplay, onReady }: {
   const recent = sus.filter((m) => m.index >= cut).reverse();
   const earlier = sus.filter((m) => m.index < cut).reverse();
   const tally = susTally(sus).slice(0, 3);
+  const doctors = susTally(sus, 'doctor').slice(0, 2);
   return (
     <div className="card stack briefing">
       <h3>Before you vote</h3>
@@ -562,6 +567,13 @@ function SusBriefing({ history, sus, onReplay, onReady }: {
         </div>
       ) : (
         <p className="muted">You haven&apos;t seen anything sus yet. Trust your gut, or skip.</p>
+      )}
+      {doctors.length > 0 && (
+        <div className="who">
+          {doctors.map(([c]) => (
+            <span key={c} className="chip big doctor"><Dot color={c} size={14} />{c} · probably the doctor</span>
+          ))}
+        </div>
       )}
       {recent.length > 0 && (<><h5>Since the last meeting</h5><SusList items={recent} onReplay={onReplay} /></>)}
       {earlier.length > 0 && (

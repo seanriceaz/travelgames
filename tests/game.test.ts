@@ -49,7 +49,7 @@ test('kill is witnessed, doctor revives', () => {
   act(g, 'h', 'Red', { type: 'kill', target: 'Blue' });
   act(g, 'h', 'Blue', { type: 'wait' });
   act(g, 'h', 'Green', { type: 'wait' });
-  act(g, 'h', 'Yellow', { type: 'hide' });
+  act(g, 'h', 'Yellow', { type: 'wait' });
   assert.equal(player(g, 'Blue').alive, false);
   assert.ok(last(g, 'Yellow').some((l) => l.includes('Red take out Blue')));
   assert.ok(last(g, 'Green').some((l) => l.includes('Red take out Blue')));
@@ -177,7 +177,7 @@ test('sus moments: kills, sabotage, leaving a body, loitering', async () => {
   for (const c of ['Red', 'Blue', 'Green'] as const) player(g, c).room = 'storage';
   act(g, 'h', 'Red', { type: 'kill', target: 'Blue' });
   act(g, 'h', 'Blue', { type: 'wait' });
-  act(g, 'h', 'Green', { type: 'hide' });
+  act(g, 'h', 'Green', { type: 'wait' });
   // Red walks away from the body while Green watches.
   act(g, 'h', 'Red', { type: 'move', to: 'cafeteria' });
   act(g, 'h', 'Green', { type: 'wait' });
@@ -201,4 +201,66 @@ test('a room left broken too long wins it for the killers', () => {
   g.brokenAt.reactor = g.turn - 10;
   assert.equal(checkWin(g), true);
   assert.equal(g.winner, 'killers');
+});
+
+test('only killers hide, only in rooms with hiding spots, and getting caught is sus', async () => {
+  const { findSus } = await import('../lib/sus.ts');
+  const g = newGame('ABCD', 'h');
+  claim(g, 'h', 'Red', ''); claim(g, 'h', 'Blue', '');
+  start(g, 'h', seeded(21));
+  for (const p of g.players) { p.role = 'worker'; if (!p.human) p.room = 'storage'; }
+  player(g, 'Red').role = 'killer'; player(g, 'Teal').role = 'killer';
+  // Nobody can hide in the Cafeteria; workers can't hide anywhere.
+  assert.ok(!optionsFor(g, 'Red').some((o) => o.kind === 'hide'));
+  player(g, 'Red').room = 'medbay'; player(g, 'Blue').room = 'medbay';
+  assert.ok(optionsFor(g, 'Red').some((o) => o.kind === 'hide'));
+  assert.ok(!optionsFor(g, 'Blue').some((o) => o.kind === 'hide'));
+  act(g, 'h', 'Red', { type: 'hide' });
+  act(g, 'h', 'Blue', { type: 'wait' });
+  assert.equal(player(g, 'Red').hidden, true);
+  // Hiding lasts: Blue can't see Red now.
+  assert.ok(!optionsFor(g, 'Red').some((o) => o.label === `Hide in Medbay`));
+  assert.ok(optionsFor(g, 'Red').some((o) => o.label === 'Stay hidden'));
+  const sus = findSus(g.history.Blue!, 'Blue');
+  assert.ok(sus.some((m) => m.who === 'Red' && m.weight === 2));
+  // Coming out to strike in one turn.
+  act(g, 'h', 'Red', { type: 'kill', target: 'Blue' });
+  act(g, 'h', 'Blue', { type: 'wait' });
+  assert.equal(player(g, 'Red').hidden, false);
+  assert.equal(player(g, 'Blue').alive, false);
+});
+
+test('the computer doctor revives a body unless someone sus is watching', () => {
+  const setup = (watcherSus: boolean) => {
+    const g = newGame('ABCD', 'h');
+    claim(g, 'h', 'Red', '');
+    start(g, 'h', seeded(31));
+    for (const p of g.players) { p.role = 'worker'; p.room = 'reactor'; }
+    player(g, 'Red').role = 'killer'; player(g, 'Teal').role = 'killer';
+    player(g, 'Purple').role = 'doctor';
+    player(g, 'Purple').room = 'medbay'; player(g, 'Blue').room = 'medbay';
+    player(g, 'Blue').alive = false;
+    player(g, 'Red').room = watcherSus ? 'medbay' : 'navigation';
+    if (watcherSus) {
+      g.history.Purple!.push({ turn: 1, kind: 'turn', events: [{ k: 'sabotage', who: 'Red', room: 'medbay' }], end: g.history.Purple![0].end });
+    }
+    act(g, 'h', 'Red', { type: 'wait' });
+    return player(g, 'Blue').alive;
+  };
+  assert.equal(setup(false), true);
+  assert.equal(setup(true), false);
+});
+
+test('computer killers vote for the player they saw revive someone', () => {
+  const g = newGame('ABCD', 'h');
+  claim(g, 'h', 'Red', '');
+  start(g, 'h', seeded(41));
+  for (const p of g.players) p.role = 'worker';
+  player(g, 'Teal').role = 'killer'; player(g, 'Brown').role = 'killer'; player(g, 'Purple').role = 'doctor';
+  g.history.Teal!.push({ turn: 1, kind: 'turn', events: [{ k: 'heal', who: 'Purple', target: 'Blue', room: 'medbay' }], end: g.history.Teal![0].end });
+  act(g, 'h', 'Red', { type: 'meeting' });
+  vote(g, 'h', 'Red', 'skip');
+  const last = g.history.Red!.at(-1)!;
+  const tally = last.events.find((e) => e.k === 'votes') as any;
+  assert.ok(tally.tally.some(([v]: [string]) => v === 'Purple'));
 });

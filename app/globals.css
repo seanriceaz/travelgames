@@ -132,3 +132,6 @@ button.mini { padding: 4px 10px; font-size: 0.8rem; background: var(--panel-2); 
 .result .report { text-align: left; }
 .card.sabotage { border-color: var(--danger); background: #3a141b; animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 50% { background: #4d1822; } }
+.sus li.doctor { border-left-color: var(--good); }
+.sus li.doctor .susTag { color: var(--good); }
+.chip.doctor { background: #134231; }

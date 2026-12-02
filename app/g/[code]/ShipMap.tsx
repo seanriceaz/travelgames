@@ -142,6 +142,7 @@ export default function ShipMap({
             <rect x={px(r.x)} y={py(r.y)} width={W} height={H} rx={12} />
             <text x={px(r.x) + W / 2} y={py(r.y) + 20} textAnchor="middle">{r.name}</text>
             {r.cameras && <text x={px(r.x) + 8} y={py(r.y) + 64} className="tag">CAM</text>}
+            {r.hide && <text x={px(r.x) + 8} y={py(r.y) + 64} className="tag">HIDE</text>}
             {broken && <text x={px(r.x) + W - 8} y={py(r.y) + 64} textAnchor="end" className="tag bad">BROKEN</text>}
             {taskRooms.includes(r.id) && <circle cx={px(r.x) + W - 10} cy={py(r.y) + 10} r={4} className="taskdot" />}
           </g>
