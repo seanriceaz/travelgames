@@ -212,7 +212,7 @@ export function optionsFor(game: Game, color: Color): Option[] {
   const here = visibleIn(game, p.room, p.color);
   const broken = game.broken.includes(p.room);
 
-  if (p.role === 'killer' && p.lastKillTurn < game.turn - 1) {
+  if (p.role === 'killer') {
     for (const c of here.players) {
       if (player(game, c).role !== 'killer') {
         opts.push({ label: `Take out ${c}`, action: { type: 'kill', target: c }, kind: 'kill' });

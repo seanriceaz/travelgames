@@ -54,8 +54,8 @@ test('kill is witnessed, doctor revives', () => {
   assert.ok(last(g, 'Yellow').some((l) => l.includes('Red take out Blue')));
   assert.ok(last(g, 'Green').some((l) => l.includes('Red take out Blue')));
   assert.ok(optionsFor(g, 'Green').some((o) => o.kind === 'heal'));
-  // Killer can't strike twice in a row.
-  assert.ok(!optionsFor(g, 'Red').some((o) => o.kind === 'kill'));
+  // No cooldown: the killer could strike again right away (Yellow is still here).
+  assert.ok(optionsFor(g, 'Red').some((o) => o.kind === 'kill'));
   act(g, 'h', 'Red', { type: 'wait' });
   act(g, 'h', 'Green', { type: 'heal', target: 'Blue' });
   act(g, 'h', 'Yellow', { type: 'wait' });
