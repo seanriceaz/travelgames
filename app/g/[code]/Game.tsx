@@ -45,9 +45,12 @@ export default function Game({ code }: { code: string }) {
   }, [code]);
 
   useEffect(() => {
+    // Check for updates every 2 seconds, but not while the phone is locked or the tab is hidden.
     refresh();
-    const t = setInterval(refresh, 2000);
-    return () => clearInterval(t);
+    const t = setInterval(() => { if (!document.hidden) refresh(); }, 2000);
+    const onShow = () => { if (!document.hidden) refresh(); };
+    document.addEventListener('visibilitychange', onShow);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onShow); };
   }, [refresh]);
 
   const send = useCallback(async (body: object) => {
