@@ -92,3 +92,43 @@ details ul { margin-top: 10px; display: grid; gap: 6px; }
 .over.crew { border-color: var(--good); }
 .over.killers { border-color: var(--danger); }
 .roster { list-style: none; padding: 0; display: grid; gap: 6px; }
+
+/* History, dots, and replay */
+.row.spread { justify-content: space-between; flex-wrap: nowrap; }
+button.mini { padding: 4px 10px; font-size: 0.8rem; background: var(--panel-2); color: var(--text); border: 1px solid #ffffff33; }
+.dot { position: relative; }
+.dot.dead::after { content: '×'; position: absolute; inset: 0; display: grid; place-items: center; color: #000; font-weight: 900; line-height: 1; font-size: 1.1em; text-shadow: 0 0 2px #fff; }
+.report li { list-style: none; margin-left: -20px; }
+.report .chip { margin: 0 2px; }
+.history { display: grid; gap: 12px; }
+.history .entry { border-top: 1px solid #ffffff14; padding-top: 10px; margin-top: 10px; }
+.history .entry.meeting strong { color: var(--warn); }
+.act.sabotage { background: #5a1f27; border-color: var(--danger); }
+.act.repair { background: #3a3315; border-color: var(--warn); }
+
+.map .room text.tag { fill: var(--muted); font-size: 9px; font-weight: 700; letter-spacing: 0.08em; }
+.map .room text.tag.bad { fill: var(--danger); }
+.map .room.seen rect { fill: #24305a; }
+.map .room.broken rect { stroke: var(--danger); stroke-width: 3; }
+.map .room.flash rect { animation: flash 0.35s ease-in-out 3; }
+@keyframes flash { 50% { fill: #7a1d2a; } }
+.map .pawn { transition: transform 0.9s ease-in-out, opacity 0.6s; }
+.map .pawn circle { stroke: #000a; stroke-width: 2; }
+.map .pawn.me circle { stroke: #fff; stroke-width: 2.5; }
+.map .pawn .x { stroke: #000; stroke-width: 3; stroke-linecap: round; }
+
+/* Vote briefings */
+.briefing { border-color: var(--warn); }
+.sus { list-style: none; padding: 0; display: grid; gap: 8px; }
+.sus li { background: var(--panel-2); border-radius: 10px; padding: 8px 10px; border-left: 4px solid var(--muted); }
+.sus li.w3 { border-left-color: var(--danger); }
+.sus li.w2 { border-left-color: var(--warn); }
+.susTag { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.sus li.w3 .susTag { color: var(--danger); }
+.sus li.w2 .susTag { color: var(--warn); }
+.chip.big { font-size: 1rem; padding: 4px 10px; }
+.result.caught { border-color: var(--good); }
+.result.oops { border-color: var(--danger); }
+.result .report { text-align: left; }
+.card.sabotage { border-color: var(--danger); background: #3a141b; animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { background: #4d1822; } }

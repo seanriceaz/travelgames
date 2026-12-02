@@ -1,0 +1,91 @@
+// What a single player saw happen. Used for the history transcript and the map replay.
+import { roomName, type Color, type RoomId } from './map.ts';
+
+export type GameEvent =
+  | { k: 'start' }
+  | { k: 'move'; who: Color; from: RoomId; to: RoomId; me?: boolean }
+  | { k: 'leave'; who: Color; from: RoomId; to: RoomId }
+  | { k: 'arrive'; who: Color; from: RoomId; to: RoomId }
+  | { k: 'pass'; who: Color; from: RoomId; to: RoomId }
+  | { k: 'with'; who: Color; from: RoomId; to: RoomId }
+  | { k: 'kill'; who: Color; victim: Color; room: RoomId; me?: boolean }
+  | { k: 'killMissed'; victim: Color }
+  | { k: 'died'; room: RoomId }
+  | { k: 'heal'; who: Color; target: Color; room: RoomId; me?: boolean }
+  | { k: 'healMissed'; target: Color }
+  | { k: 'revived'; room: RoomId }
+  | { k: 'task'; name: string; room: RoomId }
+  | { k: 'taskBlocked'; name: string; room: RoomId }
+  | { k: 'sabotage'; who: Color; room: RoomId; me?: boolean }
+  | { k: 'repair'; who: Color; room: RoomId; me?: boolean }
+  | { k: 'hide'; room: RoomId }
+  | { k: 'stay'; room: RoomId }
+  | { k: 'out' }
+  | { k: 'meeting'; who: Color }
+  | { k: 'votes'; tally: [string, number][] }
+  | { k: 'eject'; who: Color; killer: boolean }
+  | { k: 'noEject' };
+
+export interface RoomSight { players: Color[]; bodies: Color[] }
+
+// Everything a player could see at one moment.
+export interface Scene {
+  me: RoomId;
+  alive: boolean;
+  rooms: Partial<Record<RoomId, RoomSight>>;
+  broken: RoomId[];
+}
+
+export interface HistoryEntry {
+  turn: number;
+  kind: 'start' | 'turn' | 'meeting';
+  events: GameEvent[];
+  end: Scene;
+}
+
+export type Part = string | { color: Color; dead?: boolean };
+
+// Turn an event into text with colored dots. `dead` puts an X over a dot.
+export function describe(e: GameEvent): Part[] {
+  const c = (color: Color, dead = false): Part => ({ color, dead });
+  const r = roomName;
+  switch (e.k) {
+    case 'start': return ['The ship launched. Everyone started in the Cafeteria.'];
+    case 'move': return e.me
+      ? [`You walked from ${r(e.from)} to ${r(e.to)}.`]
+      : [c(e.who), ` walked from ${r(e.from)} to ${r(e.to)}.`];
+    case 'leave': return [c(e.who), ` left toward ${r(e.to)}.`];
+    case 'arrive': return [c(e.who), ` arrived from ${r(e.from)}.`];
+    case 'pass': return ['In the hallway you passed ', c(e.who), ', heading the other way.'];
+    case 'with': return [c(e.who), ' walked the hallway with you.'];
+    case 'kill': return e.me
+      ? ['You took out ', c(e.victim, true), '.']
+      : ['You saw ', c(e.who), ' take out ', c(e.victim, true), '!'];
+    case 'killMissed': return ['You went for ', c(e.victim), ', but they slipped away.'];
+    case 'died': return ["Someone got you! You're out unless the doctor finds your body."];
+    case 'heal': return e.me
+      ? ['You revived ', c(e.target), '!']
+      : ['You saw ', c(e.who), ' revive ', c(e.target), '.'];
+    case 'healMissed': return ["You couldn't reach ", c(e.target, true), ' in time.'];
+    case 'revived': return [`The doctor brought you back! You woke up in ${r(e.room)}.`];
+    case 'task': return [`You finished: ${e.name}.`];
+    case 'taskBlocked': return [`${r(e.room)} was broken, so you couldn't finish: ${e.name}.`];
+    case 'sabotage': return e.me
+      ? [`You sabotaged ${r(e.room)}.`]
+      : ['You saw ', c(e.who), ` sabotage ${r(e.room)}!`];
+    case 'repair': return e.me
+      ? [`You repaired ${r(e.room)}.`]
+      : [c(e.who), ` repaired ${r(e.room)}.`];
+    case 'hide': return [`You hid in ${r(e.room)}.`];
+    case 'stay': return [`You stayed in ${r(e.room)}.`];
+    case 'out': return ['You are out. Keep your eyes on the ship and your lips sealed.'];
+    case 'meeting': return [c(e.who), ' called an emergency meeting! Everyone rushed to the Cafeteria.'];
+    case 'votes': return [`Votes: ${e.tally.map(([v, n]) => `${v === 'skip' ? 'Skip' : v} ${n}`).join(', ')}.`];
+    case 'eject': return [c(e.who, true), ` was sent out the airlock. ${e.who} ${e.killer ? 'WAS a killer!' : 'was not a killer.'}`];
+    case 'noEject': return ['No one was sent out the airlock.'];
+  }
+}
+
+export function plainText(e: GameEvent): string {
+  return describe(e).map((p) => (typeof p === 'string' ? p : p.color)).join('');
+}

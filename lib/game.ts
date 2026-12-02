@@ -3,6 +3,7 @@ import {
   ROOMS, ROOM_BY_ID, COLORS, MEETING_ROOM, adjacent, roomName,
   type Color, type RoomId,
 } from './map.ts';
+import type { GameEvent, HistoryEntry, Scene } from './events.ts';
 
 export type Role = 'killer' | 'doctor' | 'worker';
 export type Phase = 'lobby' | 'play' | 'meeting' | 'over';
@@ -32,6 +33,8 @@ export type Action =
   | { type: 'task'; index: number }
   | { type: 'kill'; target: Color }
   | { type: 'heal'; target: Color }
+  | { type: 'sabotage' }
+  | { type: 'repair' }
   | { type: 'hide' }
   | { type: 'wait' }
   | { type: 'meeting' };
@@ -51,8 +54,10 @@ export interface Game {
   hostDevice: string;
   players: Player[];
   pending: Partial<Record<Color, Action>>;
-  reports: Partial<Record<Color, string[]>>;
-  news: string[];
+  history: Partial<Record<Color, HistoryEntry[]>>;
+  broken: RoomId[];
+  brokenAt: Partial<Record<RoomId, number>>; // turn each broken room was sabotaged
+  news: GameEvent[];
   meeting: Meeting | null;
   winner: 'crew' | 'killers' | null;
   winReason: string;
@@ -60,6 +65,8 @@ export interface Game {
 
 export const TASKS_PER_PLAYER = 3;
 export const MEETINGS_PER_PLAYER = 1;
+// A sabotaged room left broken for this many turns hands the killers the win.
+export const SABOTAGE_TURNS = 10;
 
 type Rng = () => number;
 
@@ -103,7 +110,9 @@ export function newGame(code: string, hostDevice: string): Game {
       suspect: null,
     })),
     pending: {},
-    reports: {},
+    history: {},
+    broken: [],
+    brokenAt: {},
     news: [],
     meeting: null,
     winner: null,
@@ -151,8 +160,8 @@ export function start(game: Game, device: string, rng: Rng = Math.random): void 
 
   game.phase = 'play';
   game.turn = 1;
-  game.news = ['The ship has launched. Somewhere aboard, two killers are hiding among the crew.'];
-  for (const p of game.players) game.reports[p.color] = ['Everyone starts in the Cafeteria.'];
+  game.news = [];
+  for (const p of game.players) record(game, p.color, 'start', [{ k: 'start' }]);
 }
 
 // ---------- What a player can see ----------
@@ -168,6 +177,28 @@ export function visibleIn(game: Game, room: RoomId, except?: Color) {
   };
 }
 
+// Rooms whose camera feeds a player in `room` can watch right now.
+export function cameraRooms(game: Game, room: RoomId): RoomId[] {
+  const cams = ROOM_BY_ID[room].cameras;
+  if (!cams || game.broken.includes(room)) return [];
+  return cams;
+}
+
+export function sceneFor(game: Game, color: Color): Scene {
+  const p = player(game, color);
+  const rooms: Scene['rooms'] = {};
+  if (!p.ejected) {
+    rooms[p.room] = visibleIn(game, p.room, p.color);
+    if (p.alive) for (const r of cameraRooms(game, p.room)) rooms[r] = visibleIn(game, r);
+  }
+  return { me: p.room, alive: p.alive, rooms, broken: [...game.broken] };
+}
+
+function record(game: Game, color: Color, kind: HistoryEntry['kind'], events: GameEvent[]) {
+  const list = (game.history[color] ??= []);
+  list.push({ turn: game.turn, kind, events, end: sceneFor(game, color) });
+}
+
 export interface Option { label: string; action: Action; kind: string }
 
 export function optionsFor(game: Game, color: Color): Option[] {
@@ -175,6 +206,7 @@ export function optionsFor(game: Game, color: Color): Option[] {
   if (game.phase !== 'play' || !p.alive) return [];
   const opts: Option[] = [];
   const here = visibleIn(game, p.room, p.color);
+  const broken = game.broken.includes(p.room);
 
   if (p.role === 'killer' && p.lastKillTurn < game.turn - 1) {
     for (const c of here.players) {
@@ -188,17 +220,25 @@ export function optionsFor(game: Game, color: Color): Option[] {
       opts.push({ label: `Revive ${c}`, action: { type: 'heal', target: c }, kind: 'heal' });
     }
   }
-  p.tasks.forEach((t, index) => {
-    if (t.room === p.room && !t.done) {
-      opts.push({ label: `Do task: ${t.name}`, action: { type: 'task', index }, kind: 'task' });
+  if (broken) {
+    opts.push({ label: `Repair ${roomName(p.room)}`, action: { type: 'repair' }, kind: 'repair' });
+  } else {
+    p.tasks.forEach((t, index) => {
+      if (t.room === p.room && !t.done) {
+        opts.push({ label: `Do task: ${t.name}`, action: { type: 'task', index }, kind: 'task' });
+      }
+    });
+    if (p.role === 'killer' && game.broken.length === 0) {
+      // One sabotage at a time, like a real emergency.
+      opts.push({ label: `Sabotage ${roomName(p.room)}`, action: { type: 'sabotage' }, kind: 'sabotage' });
     }
-  });
+  }
   for (const to of adjacent(p.room)) {
     opts.push({ label: `Walk to ${roomName(to)}`, action: { type: 'move', to }, kind: 'move' });
   }
   opts.push({ label: `Hide in ${roomName(p.room)}`, action: { type: 'hide' }, kind: 'hide' });
   opts.push({
-    label: ROOM_BY_ID[p.room].cameras ? 'Stay and watch the cameras' : 'Stay put and look around',
+    label: cameraRooms(game, p.room).length ? 'Stay and watch the cameras' : 'Stay put and look around',
     action: { type: 'wait' }, kind: 'wait',
   });
   if (p.meetingsLeft > 0) {
@@ -217,6 +257,8 @@ export function describeAction(a: Action): string {
     case 'task': return 'Do a task';
     case 'kill': return `Take out ${a.target}`;
     case 'heal': return `Revive ${a.target}`;
+    case 'sabotage': return 'Sabotage';
+    case 'repair': return 'Repair';
     case 'hide': return 'Hide';
     case 'wait': return 'Stay put';
     case 'meeting': return 'Call a meeting';
@@ -274,19 +316,20 @@ function botAction(game: Game, p: Player, rng: Rng): Action {
   const of = (kind: string) => opts.filter((o) => o.kind === kind);
   const here = visibleIn(game, p.room, p.color);
 
-  const kills = of('kill');
-  if (kills.length) {
-    // Killers are bolder when nobody else is watching.
-    const alone = here.players.length === 1;
-    if (rng() < (alone ? 0.7 : 0.05)) return pick(kills, rng).action;
-  }
-  const heals = of('heal');
-  if (heals.length && rng() < 0.85) return pick(heals, rng).action;
-  if (here.bodies.length && of('meeting').length && p.role !== 'killer' && rng() < 0.4) {
-    return { type: 'meeting' };
+  if (p.role === 'killer') {
+    // Computer killers only strike when nobody else (that they can see) is watching.
+    const kills = of('kill');
+    if (kills.length && here.players.length === 1 && rng() < 0.7) return kills[0].action;
+    if (of('sabotage').length && here.players.length === 0 && rng() < 0.15) return { type: 'sabotage' };
+  } else {
+    const heals = of('heal');
+    if (heals.length && rng() < 0.85) return pick(heals, rng).action;
+    if (here.bodies.length && of('meeting').length && rng() < 0.4) return { type: 'meeting' };
   }
   const tasks = of('task');
   if (tasks.length && rng() < 0.6) return pick(tasks, rng).action;
+  // Repairing is just one more thing a computer crewmate might do.
+  if (p.role !== 'killer' && of('repair').length && rng() < 0.3) return { type: 'repair' };
 
   const moves = of('move');
   const r = rng();
@@ -306,6 +349,8 @@ function rememberSuspect(p: Player, color: Color, turn: number, why: string) {
   p.suspect = { color, turn, why };
 }
 
+type Move = { type: 'move'; to: RoomId };
+
 export function resolveTurn(game: Game, rng: Rng = Math.random): void {
   const turn = game.turn;
   const alive = game.players.filter((p) => p.alive);
@@ -316,8 +361,8 @@ export function resolveTurn(game: Game, rng: Rng = Math.random): void {
     if (!p.human) actions[p.color] = botAction(game, p, rng);
   }
 
-  const reports: Record<string, string[]> = {};
-  const say = (c: Color, line: string) => (reports[c] ??= []).push(line);
+  const events: Partial<Record<Color, GameEvent[]>> = {};
+  const see = (c: Color, e: GameEvent) => (events[c] ??= []).push(e);
   const startRoom: Partial<Record<Color, RoomId>> = {};
   for (const p of game.players) startRoom[p.color] = p.room;
 
@@ -326,33 +371,31 @@ export function resolveTurn(game: Game, rng: Rng = Math.random): void {
   for (const p of alive) {
     if (actions[p.color]?.type === 'hide') {
       p.hidden = true;
-      say(p.color, `You hid in ${roomName(p.room)}.`);
+      see(p.color, { k: 'hide', room: p.room });
     }
   }
 
   // People who stay in a room for the turn see what happens in it.
-  const stayers = (room: RoomId) => alive.filter((p) => p.room === room && actions[p.color]?.type !== 'move');
+  const watchers = (room: RoomId, ...not: Color[]) =>
+    alive.filter((w) => w.alive && w.room === room && actions[w.color]?.type !== 'move' && !not.includes(w.color));
 
   // 2. Kills.
   const killed = new Set<Color>();
-  const killerOf: Partial<Record<Color, Color>> = {};
   for (const k of alive) {
     const a = actions[k.color];
     if (a?.type !== 'kill') continue;
     const v = player(game, a.target);
     if (!v.alive || v.hidden || v.room !== k.room || killed.has(v.color)) {
-      say(k.color, `You looked for ${a.target}, but they slipped away.`);
+      see(k.color, { k: 'killMissed', victim: a.target });
       continue;
     }
     v.alive = false;
     killed.add(v.color);
-    killerOf[v.color] = k.color;
     k.lastKillTurn = turn;
-    say(k.color, `You took out ${v.color}.`);
-    say(v.color, "Someone got you! You're out unless the doctor finds your body.");
-    for (const w of stayers(k.room)) {
-      if (w.color === k.color || w.color === v.color || !w.alive) continue;
-      say(w.color, `You saw ${k.color} take out ${v.color}!`);
+    see(k.color, { k: 'kill', who: k.color, victim: v.color, room: k.room, me: true });
+    see(v.color, { k: 'died', room: v.room });
+    for (const w of watchers(k.room, k.color, v.color)) {
+      see(w.color, { k: 'kill', who: k.color, victim: v.color, room: k.room });
       rememberSuspect(w, k.color, turn, `saw ${k.color} take out ${v.color}`);
     }
   }
@@ -360,74 +403,78 @@ export function resolveTurn(game: Game, rng: Rng = Math.random): void {
   // 3. Heals.
   for (const d of game.players) {
     const a = actions[d.color];
-    if (a?.type !== 'heal') continue;
-    if (!d.alive) continue; // the doctor was taken out first
+    if (a?.type !== 'heal' || !d.alive) continue; // the doctor may have been taken out first
     const v = player(game, a.target);
     if (v.alive || v.ejected || v.room !== d.room) {
-      say(d.color, `You couldn't reach ${a.target} in time.`);
+      see(d.color, { k: 'healMissed', target: a.target });
       continue;
     }
     v.alive = true;
-    say(d.color, `You revived ${v.color}!`);
-    say(v.color, `The doctor brought you back! You wake up in ${roomName(v.room)}.`);
-    for (const w of stayers(d.room)) {
-      if (w.color === d.color || w.color === v.color || !w.alive) continue;
-      say(w.color, `You saw ${d.color} revive ${v.color}.`);
+    see(d.color, { k: 'heal', who: d.color, target: v.color, room: d.room, me: true });
+    see(v.color, { k: 'revived', room: v.room });
+    for (const w of watchers(d.room, d.color, v.color)) {
+      see(w.color, { k: 'heal', who: d.color, target: v.color, room: d.room });
     }
   }
 
-  // 4. Tasks.
+  // 4. Sabotage, then repairs.
+  for (const k of game.players) {
+    if (actions[k.color]?.type !== 'sabotage' || !k.alive || game.broken.length) continue;
+    game.broken.push(k.room);
+    game.brokenAt[k.room] = turn;
+    see(k.color, { k: 'sabotage', who: k.color, room: k.room, me: true });
+    for (const w of watchers(k.room, k.color)) {
+      see(w.color, { k: 'sabotage', who: k.color, room: k.room });
+      rememberSuspect(w, k.color, turn, `saw ${k.color} sabotage ${roomName(k.room)}`);
+    }
+  }
+  for (const p of game.players) {
+    if (actions[p.color]?.type !== 'repair' || !p.alive || !game.broken.includes(p.room)) continue;
+    game.broken = game.broken.filter((r) => r !== p.room);
+    delete game.brokenAt[p.room];
+    see(p.color, { k: 'repair', who: p.color, room: p.room, me: true });
+    for (const w of watchers(p.room, p.color)) see(w.color, { k: 'repair', who: p.color, room: p.room });
+  }
+
+  // 5. Tasks. A room broken this turn spoils the task.
   for (const p of game.players) {
     const a = actions[p.color];
     if (a?.type !== 'task' || !p.alive) continue;
     const t = p.tasks[a.index];
-    if (t && t.room === p.room && !t.done) {
-      t.done = true;
-      say(p.color, `You finished: ${t.name}.`);
+    if (!t || t.room !== p.room || t.done) continue;
+    if (game.broken.includes(p.room)) {
+      see(p.color, { k: 'taskBlocked', name: t.name, room: p.room });
+      continue;
     }
+    t.done = true;
+    see(p.color, { k: 'task', name: t.name, room: p.room });
   }
 
-  // 5. Moves. Only the living walk.
+  // 6. Moves. Only the living walk.
   const movers = game.players.filter((p) => p.alive && actions[p.color]?.type === 'move');
   for (const p of movers) {
-    const a = actions[p.color] as { type: 'move'; to: RoomId };
+    const { to } = actions[p.color] as Move;
     const from = p.room;
-    // Watchers in the room you leave and the room you enter.
-    for (const w of stayers(from)) {
-      if (w.color !== p.color && w.alive) say(w.color, `${p.color} left toward ${roomName(a.to)}.`);
-    }
-    for (const w of stayers(a.to)) {
-      if (w.alive) say(w.color, `${p.color} arrived from ${roomName(from)}.`);
-    }
-    say(p.color, `You walked from ${roomName(from)} to ${roomName(a.to)}.`);
-  }
-  for (const p of movers) {
-    const a = actions[p.color] as { type: 'move'; to: RoomId };
+    see(p.color, { k: 'move', who: p.color, from, to, me: true });
+    for (const w of watchers(from, p.color)) see(w.color, { k: 'leave', who: p.color, from, to });
+    for (const w of watchers(to)) see(w.color, { k: 'arrive', who: p.color, from, to });
     for (const q of movers) {
       if (q === p) continue;
-      const qa = actions[q.color] as { type: 'move'; to: RoomId };
+      const qa = actions[q.color] as Move;
       const qFrom = startRoom[q.color]!;
-      if (qFrom === a.to && qa.to === p.room) {
-        say(p.color, `In the hallway you passed ${q.color}, heading the other way.`);
-      } else if (qFrom === p.room && qa.to === a.to) {
-        say(p.color, `${q.color} walked the hallway with you.`);
-      }
+      if (qFrom === to && qa.to === from) see(p.color, { k: 'pass', who: q.color, from: qFrom, to: qa.to });
+      else if (qFrom === from && qa.to === to) see(p.color, { k: 'with', who: q.color, from, to });
     }
   }
-  for (const p of movers) p.room = (actions[p.color] as { type: 'move'; to: RoomId }).to;
+  for (const p of movers) p.room = (actions[p.color] as Move).to;
 
-  // 6. Bots notice things for voting later.
+  // 7. Bots notice things for voting later.
   for (const b of game.players) {
     if (b.human || !b.alive || b.role === 'killer') continue;
-    const bodiesHere = visibleIn(game, b.room).bodies;
-    if (!bodiesHere.length) continue;
+    if (!visibleIn(game, b.room).bodies.length) continue;
     // Someone leaving the room with a body as the bot walked in.
-    const a = actions[b.color];
-    if (a?.type === 'move') {
-      const leaver = movers.find((q) => {
-        const qa = actions[q.color] as { type: 'move'; to: RoomId };
-        return startRoom[q.color] === b.room && qa.to === startRoom[b.color];
-      });
+    if (actions[b.color]?.type === 'move') {
+      const leaver = movers.find((q) => startRoom[q.color] === b.room && (actions[q.color] as Move).to === startRoom[b.color]);
       if (leaver) {
         rememberSuspect(b, leaver.color, turn, `saw ${leaver.color} leaving a room with a body`);
         continue;
@@ -441,15 +488,11 @@ export function resolveTurn(game: Game, rng: Rng = Math.random): void {
     }
   }
 
-  // Wrap up.
+  // Wrap up: everyone gets a history entry for this turn.
   for (const p of game.players) {
-    if (p.alive || killed.has(p.color)) {
-      if (!reports[p.color]?.length) say(p.color, `You stayed in ${roomName(p.room)}.`);
-    }
-  }
-  for (const p of game.players) {
-    if (reports[p.color]) game.reports[p.color] = reports[p.color];
-    else if (!p.alive) game.reports[p.color] = ['You are out. Keep your eyes on the ship and your lips sealed.'];
+    let list = events[p.color] ?? [];
+    if (!list.length) list = p.alive ? [{ k: 'stay', room: p.room }] : [{ k: 'out' }];
+    record(game, p.color, 'turn', list);
   }
   game.pending = {};
   game.turn += 1;
@@ -475,7 +518,7 @@ function startMeeting(game: Game, calledBy: Color): void {
     p.hidden = false;
     if (p.alive) p.room = MEETING_ROOM;
   }
-  game.news = [`${calledBy} called an emergency meeting! Everyone rushes to the Cafeteria.`];
+  game.news = [{ k: 'meeting', who: calledBy }];
 }
 
 export function voteOptions(game: Game): Vote[] {
@@ -511,29 +554,22 @@ export function resolveMeeting(game: Game, rng: Rng = Math.random): void {
   for (const v of Object.values(m.votes)) tally.set(v!, (tally.get(v!) ?? 0) + 1);
   const sorted = [...tally.entries()].sort((a, b) => b[1] - a[1]);
   const [top, second] = sorted;
-  const tallyLine = sorted.map(([v, n]) => `${v === 'skip' ? 'Skip' : v}: ${n}`).join(', ');
 
-  const news = [`Votes: ${tallyLine}.`];
+  const news: GameEvent[] = [{ k: 'meeting', who: m.calledBy }, { k: 'votes', tally: sorted }];
   if (!top || top[0] === 'skip' || (second && second[1] === top[1])) {
-    news.push('No one was sent out the airlock.');
+    news.push({ k: 'noEject' });
   } else {
     const out = player(game, top[0] as Color);
     out.alive = false;
     out.ejected = true;
-    news.push(
-      `${out.color} was sent out the airlock. ${out.color} ${out.role === 'killer' ? 'WAS a killer!' : 'was not a killer.'}`,
-    );
+    news.push({ k: 'eject', who: out.color, killer: out.role === 'killer' });
     for (const p of game.players) if (p.suspect?.color === out.color) p.suspect = null;
   }
 
   game.meeting = null;
   game.phase = 'play';
-  game.news = news;
-  for (const p of game.players) {
-    game.reports[p.color] = p.alive
-      ? ['The meeting is over. Everyone is in the Cafeteria.']
-      : [p.ejected ? 'You were sent out the airlock. Thanks for playing!' : 'You are out. Keep your eyes on the ship and your lips sealed.'];
-  }
+  game.news = news.slice(1);
+  for (const p of game.players) record(game, p.color, 'meeting', news);
   checkWin(game);
 }
 
@@ -546,7 +582,17 @@ export function taskProgress(game: Game) {
   return { done, total };
 }
 
+// Turns left before each broken room costs the crew the game.
+export function sabotageClocks(game: Game) {
+  return game.broken.map((room) => ({
+    room,
+    roomName: roomName(room),
+    turnsLeft: Math.max(0, (game.brokenAt?.[room] ?? game.turn) + SABOTAGE_TURNS - game.turn),
+  }));
+}
+
 export function checkWin(game: Game): boolean {
+  const overdue = game.phase !== 'lobby' ? sabotageClocks(game).find((c) => c.turnsLeft === 0) : undefined;
   const killers = game.players.filter((p) => p.alive && p.role === 'killer').length;
   const crew = game.players.filter((p) => p.alive && p.role !== 'killer').length;
   const { done, total } = taskProgress(game);
@@ -556,6 +602,9 @@ export function checkWin(game: Game): boolean {
   } else if (killers >= crew) {
     game.winner = 'killers';
     game.winReason = 'The killers now match the crew. The killers win!';
+  } else if (overdue) {
+    game.winner = 'killers';
+    game.winReason = `${overdue.roomName} stayed broken for ${SABOTAGE_TURNS} turns and the ship fell apart. The killers win!`;
   } else if (total > 0 && done === total) {
     game.winner = 'crew';
     game.winReason = 'Every task is finished and the ship is saved. The crew wins!';
@@ -583,6 +632,7 @@ export function viewFor(game: Game, device: string) {
     winReason: game.winReason,
     waitingOn: humansWaiting(game),
     progress: taskProgress(game),
+    sabotage: sabotageClocks(game),
     roster: game.players.map((p) => ({
       color: p.color,
       name: p.name,
@@ -598,7 +648,7 @@ export function viewFor(game: Game, device: string) {
       options: voteOptions(game),
     },
     seats: mine.map((p) => {
-      const here = visibleIn(game, p.room, p.color);
+      const scene = sceneFor(game, p.color);
       const cams = ROOM_BY_ID[p.room].cameras;
       return {
         color: p.color,
@@ -612,11 +662,13 @@ export function viewFor(game: Game, device: string) {
         hidden: p.hidden,
         room: p.room,
         roomName: roomName(p.room),
-        here,
-        cameras: p.alive && cams
-          ? cams.map((r) => ({ room: r, roomName: roomName(r), ...visibleIn(game, r) }))
-          : [],
-        report: game.reports[p.color] ?? [],
+        scene,
+        here: scene.rooms[p.room] ?? { players: [], bodies: [] },
+        camerasDark: Boolean(p.alive && cams && game.broken.includes(p.room)),
+        cameras: Object.entries(scene.rooms)
+          .filter(([r]) => r !== p.room)
+          .map(([r, s]) => ({ room: r as RoomId, roomName: roomName(r as RoomId), ...s! })),
+        history: game.history[p.color] ?? [],
         tasks: p.tasks,
         options: optionsFor(game, p.color),
         submitted: game.pending[p.color] ? describeAction(game.pending[p.color]!) : null,

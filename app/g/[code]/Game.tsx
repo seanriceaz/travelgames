@@ -1,21 +1,44 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import type { Action, GameView, SeatView, Vote } from '@/lib/game';
 import { COLORS, COLOR_HEX, type Color, type RoomId } from '@/lib/map';
-import ShipMap from './ShipMap';
+import ShipMap, { framesFor } from './ShipMap';
+import { describe, type GameEvent, type HistoryEntry, type Part } from '@/lib/events';
+import { findSus, sinceLastMeeting, susTally, type SusMoment } from '@/lib/sus';
 
 type View = GameView & { version: number };
 
-function Dot({ color, size = 18 }: { color: Color; size?: number }) {
-  return <span className="dot" style={{ background: COLOR_HEX[color], width: size, height: size }} />;
+function Dot({ color, size = 18, dead = false }: { color: Color; size?: number; dead?: boolean }) {
+  return (
+    <span className={`dot ${dead ? 'dead' : ''}`} title={dead ? `${color} (dead)` : color}
+      style={{ background: COLOR_HEX[color], width: size, height: size }} />
+  );
 }
 
-function Who({ colors, empty }: { colors: Color[]; empty: string }) {
+function Line({ parts }: { parts: Part[] }) {
+  return (
+    <>
+      {parts.map((p, i) => typeof p === 'string'
+        ? <span key={i}>{p}</span>
+        : <span key={i} className="chip"><Dot color={p.color} size={12} dead={p.dead} />{p.color}</span>)}
+    </>
+  );
+}
+
+function Events({ events }: { events: GameEvent[] }) {
+  return <ul className="report">{events.map((e, i) => <li key={i}><Line parts={describe(e)} /></li>)}</ul>;
+}
+
+function entryTitle(h: HistoryEntry) {
+  return h.kind === 'start' ? 'Launch' : h.kind === 'meeting' ? 'Emergency meeting' : `Turn ${h.turn}`;
+}
+
+function Who({ colors, empty, dead = false }: { colors: Color[]; empty: string; dead?: boolean }) {
   if (!colors.length) return <span className="muted">{empty}</span>;
   return (
     <span className="who">
-      {colors.map((c) => <span key={c} className="chip"><Dot color={c} size={12} />{c}</span>)}
+      {colors.map((c) => <span key={c} className="chip"><Dot color={c} size={12} dead={dead} />{c}</span>)}
     </span>
   );
 }
@@ -179,8 +202,13 @@ function Playing({ view, send, busy }: { view: View; send: Send; busy: boolean }
 
   const banner = (
     <>
-      {view.news.length > 0 && <div className={`card news ${view.phase}`}>{view.news.map((n, i) => <p key={i}>{n}</p>)}</div>}
+      {view.news.length > 0 && <div className={`card news ${view.phase}`}><Events events={view.news} /></div>}
       <Progress view={view} />
+      {view.sabotage.map((c) => (
+        <div key={c.room} className="card sabotage">
+          <strong>{c.roomName} is sabotaged!</strong> Repair it within {c.turnsLeft} {c.turnsLeft === 1 ? 'turn' : 'turns'} or the killers win.
+        </div>
+      ))}
     </>
   );
 
@@ -280,9 +308,46 @@ function SeatScreen({ view, seat, send, busy }: { view: View; seat: SeatView; se
   const move = (to: RoomId) => send({ op: 'act', color, action: { type: 'move', to } satisfies Action });
   const canAct = view.phase === 'play' && seat.alive && !seat.submitted;
   const taskRooms = seat.tasks.filter((t) => !t.done).map((t) => t.room);
+  const history = seat.history;
+  const latest = history[history.length - 1];
+  const [replay, setReplay] = useState<{ frames: ReturnType<typeof framesFor>; id: number } | null>(null);
+  const mapRef = useRef<HTMLDivElement>(null);
 
-  return (
-    <div className="stack">
+  const play = useCallback((index: number, scroll = false) => {
+    const entry = history[index];
+    if (!entry) return;
+    setReplay({ frames: framesFor(history[index - 1]?.end ?? null, entry, color), id: Date.now() });
+    if (scroll) mapRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [history, color]);
+
+  const sus = useMemo(() => findSus(history, color), [history, color]);
+
+  // Before a vote: a briefing of sus moments. Reset for each new meeting.
+  const [readyFor, setReadyFor] = useState(-1);
+  const briefing = view.phase === 'meeting' && seat.alive && !seat.vote && readyFor !== history.length;
+
+  // After a vote: a results screen until this person taps Continue.
+  const ackKey = `tg-ack-${view.code}-${color}`;
+  const [acked, setAcked] = useState(() => {
+    try { return Number(localStorage.getItem(ackKey) ?? -1); } catch { return -1; }
+  });
+  const resultIndex = latest?.kind === 'meeting' && view.phase !== 'meeting' ? history.length - 1 : -1;
+  const showResult = resultIndex >= 0 && acked < resultIndex;
+  const acknowledge = () => {
+    setAcked(resultIndex);
+    try { localStorage.setItem(ackKey, String(resultIndex)); } catch { /* private mode */ }
+  };
+
+  // Play the newest turn when it arrives (or when this screen opens on a shared phone).
+  const seen = useRef(0);
+  useEffect(() => {
+    if (history.length > seen.current) {
+      seen.current = history.length;
+      play(history.length - 1);
+    }
+  }, [history.length, play]);
+
+  const head = (
       <div className="card seathead" style={{ borderColor: COLOR_HEX[color] }}>
         <div className="row">
           <Dot color={color} size={28} />
@@ -292,13 +357,42 @@ function SeatScreen({ view, seat, send, busy }: { view: View; seat: SeatView; se
         <p className="muted small">{role.blurb}</p>
         {seat.partners.length > 0 && <p className="small">Your fellow killer: <Who colors={seat.partners as Color[]} empty="" /></p>}
       </div>
+  );
 
-      {seat.report.length > 0 && (
+  if (showResult) {
+    return (
+      <div className="stack">
+        {head}
+        <MeetingResult entry={latest} sus={sus} me={color} onDone={acknowledge} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="stack">
+      {head}
+      {briefing && (
+        <SusBriefing history={history} sus={sus} onReplay={(i) => play(i, true)} onReady={() => setReadyFor(history.length)} />
+      )}
+
+      {latest && !briefing && (
         <div className="card">
-          <h4>What happened</h4>
-          <ul className="report">{seat.report.map((l, i) => <li key={i}>{l}</li>)}</ul>
+          <div className="row spread">
+            <h4>What happened · {entryTitle(latest)}</h4>
+            {latest.kind === 'turn' && <button className="mini" onClick={() => play(history.length - 1)}>Replay</button>}
+          </div>
+          <Events events={latest.events} />
         </div>
       )}
+
+      <div className="card" ref={mapRef}>
+        <ShipMap me={color} scene={seat.scene} replay={replay} here={seat.room as RoomId}
+          canMove={canAct && !busy} onMove={move} taskRooms={taskRooms as RoomId[]} />
+        <p className="muted small">
+          You see your own room{seat.cameras.length ? ' and the camera feeds' : ''}. A dot with an X is a body.
+          {canAct ? ' Tap a glowing room to walk there.' : ''} Yellow dots mark rooms with your tasks.
+        </p>
+      </div>
 
       {seat.ejected ? (
         <p className="card">You were sent out the airlock. You can still watch how it ends.</p>
@@ -310,22 +404,23 @@ function SeatScreen({ view, seat, send, busy }: { view: View; seat: SeatView; se
             <h4>You are in {seat.roomName}{seat.hidden ? ' (hiding)' : ''}</h4>
             <div>Here with you: <Who colors={seat.here.players as Color[]} empty="nobody" /></div>
             {seat.here.bodies.length > 0 && (
-              <div className="alert">Bodies here: <Who colors={seat.here.bodies as Color[]} empty="" /></div>
+              <div className="alert">Bodies here: <Who colors={seat.here.bodies as Color[]} empty="" dead /></div>
             )}
+            {seat.camerasDark && <div className="alert">The cameras are dark until someone repairs this room.</div>}
             {seat.cameras.length > 0 && (
               <div className="cams">
                 <h5>Camera feeds</h5>
                 {seat.cameras.map((c) => (
                   <div key={c.room} className="small">
                     <strong>{c.roomName}:</strong> <Who colors={c.players as Color[]} empty="empty" />
-                    {c.bodies.length > 0 && <span className="alert"> Bodies: {c.bodies.join(', ')}</span>}
+                    {c.bodies.length > 0 && <span className="alert"> Bodies: <Who colors={c.bodies as Color[]} empty="" dead /></span>}
                   </div>
                 ))}
               </div>
             )}
           </div>
 
-          {view.phase === 'meeting' ? (
+          {view.phase === 'meeting' ? (briefing ? null :
             <VotePanel view={view} seat={seat} send={send} busy={busy} />
           ) : seat.submitted ? (
             <div className="card">You chose: <strong>{seat.submitted}</strong>. Waiting for the turn to finish.</div>
@@ -348,11 +443,6 @@ function SeatScreen({ view, seat, send, busy }: { view: View; seat: SeatView; se
         </>
       )}
 
-      <div className="card">
-        <h4>Map</h4>
-        <ShipMap here={seat.room as RoomId} color={color} canMove={canAct && !busy} onMove={move} taskRooms={taskRooms as RoomId[]} />
-        <p className="muted small">Tap a glowing room to walk there. Dots mark rooms with your tasks.</p>
-      </div>
 
       <div className="card">
         <h4>Your tasks{seat.role === 'killer' ? ' (fake ones, for show)' : ''}</h4>
@@ -363,6 +453,20 @@ function SeatScreen({ view, seat, send, busy }: { view: View; seat: SeatView; se
         </ul>
         <p className="muted small">Emergency meetings left: {seat.meetingsLeft}</p>
       </div>
+
+      <details className="card history">
+        <summary>History ({history.length} {history.length === 1 ? 'entry' : 'entries'})</summary>
+        <p className="muted small">Everything you saw, newest first. Tap Replay to watch a turn again on the map.</p>
+        {history.map((h, i) => ({ h, i })).reverse().map(({ h, i }) => (
+          <div key={i} className={`entry ${h.kind}`}>
+            <div className="row spread">
+              <strong>{entryTitle(h)}</strong>
+              {h.kind === 'turn' && <button className="mini" onClick={() => play(i, true)}>Replay</button>}
+            </div>
+            <Events events={h.events} />
+          </div>
+        ))}
+      </details>
     </div>
   );
 }
@@ -401,7 +505,7 @@ function GameOver({ view }: { view: View }) {
         <h2>{view.winner === 'crew' ? 'Crew wins!' : 'Killers win!'}</h2>
         <p>{view.winReason}</p>
       </div>
-      {view.news.length > 0 && <div className="card">{view.news.map((n, i) => <p key={i}>{n}</p>)}</div>}
+      {view.news.length > 0 && <div className="card"><Events events={view.news} /></div>}
       <div className="card">
         <h4>Who was who</h4>
         <ul className="roster">
@@ -417,6 +521,73 @@ function GameOver({ view }: { view: View }) {
         </ul>
       </div>
       <Link href="/" className="button big">Play again</Link>
+    </div>
+  );
+}
+
+const WEIGHT_LABEL: Record<number, string> = { 3: 'Caught in the act', 2: 'Fishy', 1: 'Hmm' };
+
+function SusList({ items, onReplay }: { items: SusMoment[]; onReplay: (i: number) => void }) {
+  return (
+    <ul className="sus">
+      {items.map((m, i) => (
+        <li key={i} className={`w${m.weight}`}>
+          <div className="row spread">
+            <span className="susTag">{WEIGHT_LABEL[m.weight]} · Turn {m.turn}</span>
+            <button className="mini" onClick={() => onReplay(m.index)}>Replay</button>
+          </div>
+          <Line parts={m.parts} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function SusBriefing({ history, sus, onReplay, onReady }: {
+  history: HistoryEntry[]; sus: SusMoment[]; onReplay: (i: number) => void; onReady: () => void;
+}) {
+  const cut = sinceLastMeeting(history);
+  const recent = sus.filter((m) => m.index >= cut).reverse();
+  const earlier = sus.filter((m) => m.index < cut).reverse();
+  const tally = susTally(sus).slice(0, 3);
+  return (
+    <div className="card stack briefing">
+      <h3>Before you vote</h3>
+      <p className="small">Here&apos;s everything that looked sus from where you were standing. Talk it over in the car first.</p>
+      {tally.length > 0 ? (
+        <div className="who">
+          {tally.map(([c, t]) => (
+            <span key={c} className="chip big"><Dot color={c} size={14} />{c} · {t.count} sus {t.count === 1 ? 'moment' : 'moments'}</span>
+          ))}
+        </div>
+      ) : (
+        <p className="muted">You haven&apos;t seen anything sus yet. Trust your gut, or skip.</p>
+      )}
+      {recent.length > 0 && (<><h5>Since the last meeting</h5><SusList items={recent} onReplay={onReplay} /></>)}
+      {earlier.length > 0 && (
+        <details><summary>Earlier ({earlier.length})</summary><SusList items={earlier} onReplay={onReplay} /></details>
+      )}
+      <button className="big" onClick={onReady}>I&apos;m ready to vote</button>
+    </div>
+  );
+}
+
+function MeetingResult({ entry, sus, me, onDone }: {
+  entry: HistoryEntry; sus: SusMoment[]; me: Color; onDone: () => void;
+}) {
+  const eject = entry.events.find((e) => e.k === 'eject') as Extract<GameEvent, { k: 'eject' }> | undefined;
+  const about = eject ? sus.filter((m) => m.who === eject.who) : [];
+  return (
+    <div className={`card stack center result ${eject ? (eject.killer ? 'caught' : 'oops') : ''}`}>
+      <h3>The vote is in</h3>
+      <Events events={entry.events.filter((e) => e.k !== 'meeting')} />
+      {eject && eject.who === me && <p>That was you. Thanks for playing!</p>}
+      {eject && eject.who !== me && (
+        about.length
+          ? <p className="small">You had {about.length} sus {about.length === 1 ? 'moment' : 'moments'} about <Dot color={eject.who} size={12} dead /> {eject.who}.</p>
+          : <p className="small">You hadn&apos;t seen anything sus about <Dot color={eject.who} size={12} dead /> {eject.who}.</p>
+      )}
+      <button className="big" onClick={onDone}>Back to the ship</button>
     </div>
   );
 }

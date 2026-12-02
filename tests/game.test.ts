@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { newGame, claim, start, act, vote, optionsFor, viewFor, force, player, resolveTurn } from '../lib/game.ts';
+import { newGame, claim, start, act, vote, optionsFor, viewFor, force, player, resolveTurn, checkWin } from '../lib/game.ts';
 import { adjacent } from '../lib/map.ts';
+import { plainText } from '../lib/events.ts';
+
+const last = (g: any, c: string) => g.history[c].at(-1).events.map(plainText) as string[];
 
 function seeded(seed: number) {
   return () => {
@@ -48,8 +51,8 @@ test('kill is witnessed, doctor revives', () => {
   act(g, 'h', 'Green', { type: 'wait' });
   act(g, 'h', 'Yellow', { type: 'hide' });
   assert.equal(player(g, 'Blue').alive, false);
-  assert.ok(g.reports.Yellow!.some((l) => l.includes('Red take out Blue')));
-  assert.ok(g.reports.Green!.some((l) => l.includes('Red take out Blue')));
+  assert.ok(last(g, 'Yellow').some((l) => l.includes('Red take out Blue')));
+  assert.ok(last(g, 'Green').some((l) => l.includes('Red take out Blue')));
   assert.ok(optionsFor(g, 'Green').some((o) => o.kind === 'heal'));
   // Killer can't strike twice in a row.
   assert.ok(!optionsFor(g, 'Red').some((o) => o.kind === 'kill'));
@@ -68,7 +71,7 @@ test('hallway passing is reported', () => {
   player(g, 'Red').room = 'medbay'; player(g, 'Blue').room = 'bridge';
   act(g, 'h', 'Red', { type: 'move', to: 'bridge' });
   act(g, 'h', 'Blue', { type: 'move', to: 'medbay' });
-  assert.ok(g.reports.Red!.some((l) => l.includes('passed Blue')));
+  assert.ok(last(g, 'Red').some((l) => l.includes('passed Blue')));
 });
 
 test('random full games always finish', () => {
@@ -104,4 +107,98 @@ test('random full games always finish', () => {
     assert.equal(g.phase, 'over', `seed ${seed} did not finish`);
     assert.ok(g.winner);
   }
+});
+
+test('sabotage blocks tasks, is witnessed, and can be repaired', () => {
+  const g = newGame('ABCD', 'h');
+  claim(g, 'h', 'Red', ''); claim(g, 'h', 'Blue', '');
+  start(g, 'h', seeded(9));
+  for (const p of g.players) { p.role = 'worker'; if (!p.human) p.room = 'reactor'; }
+  player(g, 'Red').role = 'killer'; player(g, 'Teal').role = 'killer';
+  player(g, 'Red').room = 'medbay'; player(g, 'Blue').room = 'medbay';
+  player(g, 'Blue').tasks = [{ room: 'medbay', name: 'Run a body scan', done: false }];
+  act(g, 'h', 'Red', { type: 'sabotage' });
+  act(g, 'h', 'Blue', { type: 'task', index: 0 });
+  assert.ok(g.broken.includes('medbay'));
+  assert.equal(player(g, 'Blue').tasks[0].done, false);
+  assert.ok(last(g, 'Blue').some((l) => l.includes('Red sabotage Medbay')));
+  assert.ok(!optionsFor(g, 'Blue').some((o) => o.kind === 'task'));
+  act(g, 'h', 'Red', { type: 'wait' });
+  act(g, 'h', 'Blue', { type: 'repair' });
+  assert.ok(!g.broken.includes('medbay'));
+});
+
+test('history records a scene per turn, including bodies', () => {
+  const g = newGame('ABCD', 'h');
+  claim(g, 'h', 'Red', ''); claim(g, 'h', 'Blue', ''); claim(g, 'h', 'Green', '');
+  start(g, 'h', seeded(4));
+  for (const p of g.players) { p.role = 'worker'; if (!p.human) p.room = 'reactor'; }
+  player(g, 'Red').role = 'killer'; player(g, 'Teal').role = 'killer';
+  for (const c of ['Red', 'Blue', 'Green'] as const) player(g, c).room = 'storage';
+  act(g, 'h', 'Red', { type: 'kill', target: 'Blue' });
+  act(g, 'h', 'Blue', { type: 'wait' });
+  act(g, 'h', 'Green', { type: 'wait' });
+  const h = g.history.Green!;
+  assert.equal(h.length, 2);
+  assert.deepEqual(h[1].end.rooms.storage!.bodies, ['Blue']);
+  assert.ok(h[1].events.some((e) => e.k === 'kill' && e.victim === 'Blue'));
+});
+
+test('computer killers never strike with a visible witness', () => {
+  for (let seed = 1; seed <= 200; seed++) {
+    const rng = seeded(seed);
+    const g = newGame('ABCD', 'h');
+    claim(g, 'h', 'Red', '');
+    start(g, 'h', rng);
+    while (g.phase !== 'over' && g.turn < 80) {
+      const before = new Map(g.players.map((p) => [p.color, { room: p.room, hidden: p.hidden }]));
+      const visibleCount = (room: string, c: string) =>
+        g.players.filter((p) => p.alive && !p.hidden && p.room === room && p.color !== c).length;
+      const snapshot = g.players.filter((p) => !p.human && p.role === 'killer' && p.alive)
+        .map((k) => ({ k: k.color, n: visibleCount(k.room, k.color) }));
+      force(g, 'h', rng);
+      for (const { k, n } of snapshot) {
+        const ev = g.history[k]?.at(-1)?.events ?? [];
+        if (ev.some((e) => e.k === 'kill' && e.me)) assert.equal(n, 1, `seed ${seed}: ${k} killed in a crowd`);
+        if (ev.some((e) => e.k === 'sabotage' && e.me)) assert.equal(n, 0, `seed ${seed}: ${k} sabotaged in a crowd`);
+      }
+      void before;
+    }
+  }
+});
+
+test('sus moments: kills, sabotage, leaving a body, loitering', async () => {
+  const { findSus, susTally } = await import('../lib/sus.ts');
+  const g = newGame('ABCD', 'h');
+  claim(g, 'h', 'Red', ''); claim(g, 'h', 'Blue', ''); claim(g, 'h', 'Green', '');
+  start(g, 'h', seeded(11));
+  for (const p of g.players) { p.role = 'worker'; if (!p.human) p.room = 'reactor'; }
+  player(g, 'Red').role = 'killer'; player(g, 'Teal').role = 'killer';
+  for (const c of ['Red', 'Blue', 'Green'] as const) player(g, c).room = 'storage';
+  act(g, 'h', 'Red', { type: 'kill', target: 'Blue' });
+  act(g, 'h', 'Blue', { type: 'wait' });
+  act(g, 'h', 'Green', { type: 'hide' });
+  // Red walks away from the body while Green watches.
+  act(g, 'h', 'Red', { type: 'move', to: 'cafeteria' });
+  act(g, 'h', 'Green', { type: 'wait' });
+  const sus = findSus(g.history.Green!, 'Green');
+  assert.ok(sus.some((m) => m.who === 'Red' && m.weight === 3));
+  assert.ok(sus.some((m) => m.who === 'Red' && m.weight === 2));
+  assert.equal(susTally(sus)[0][0], 'Red');
+});
+
+test('a room left broken too long wins it for the killers', () => {
+  const g = newGame('ABCD', 'h');
+  claim(g, 'h', 'Red', '');
+  start(g, 'h', seeded(2));
+  for (const p of g.players) { p.role = 'worker'; p.room = 'cafeteria'; }
+  player(g, 'Red').role = 'killer'; player(g, 'Teal').role = 'killer';
+  player(g, 'Red').room = 'reactor';
+  // Rather than play ten turns, wind the clock forward.
+  act(g, 'h', 'Red', { type: 'sabotage' });
+  if (g.phase !== 'play') return; // a bot called a meeting; nothing to check here
+  assert.ok(g.broken.includes('reactor'));
+  g.brokenAt.reactor = g.turn - 10;
+  assert.equal(checkWin(g), true);
+  assert.equal(g.winner, 'killers');
 });
