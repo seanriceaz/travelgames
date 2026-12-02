@@ -42,11 +42,13 @@ export default function Home() {
         <ul>
           <li>Everyone picks a color. Colors nobody picks are played by the computer.</li>
           <li>Share one phone? Just pick more than one color on it, and pass it around.</li>
-          <li>Two players are secretly killers. One is the doctor, who can revive bodies. Everyone else is a worker with tasks to finish.</li>
-          <li>Each turn you can walk to a next-door room, do a task, hide, or stay put. Killers can take someone out; the doctor can revive someone.</li>
+          <li>Two players are secretly killers. One is the doctor, who can revive bodies. Everyone else is a worker, and the crew shares one task list.</li>
+          <li>Each turn you can walk to a next-door room, do a task, repair a broken room, or stay put. The doctor can revive bodies.</li>
+          <li>Killers can take someone out, sabotage the room they&apos;re in, or hide in rooms marked HIDE. Get caught ducking in or out of a hiding spot and people will notice.</li>
+          <li>A sabotaged room blocks tasks. Leave it broken for 10 turns and the killers win.</li>
           <li>Security and the Bridge have cameras that show other rooms.</li>
-          <li>Anyone can call one emergency meeting per game. Then everyone votes, and the most votes goes out the airlock.</li>
-          <li>The crew wins by finishing every task or catching both killers. The killers win when they match the crew in number.</li>
+          <li>Find a body? Report it from wherever you are. Each player can also call one emergency meeting, but only from the Cafeteria. Then everyone votes, and the most votes goes out the airlock.</li>
+          <li>The crew wins by finishing the whole task list or catching both killers. The killers win when they match the crew in number.</li>
         </ul>
       </details>
     </div>
